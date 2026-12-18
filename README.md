@@ -31,8 +31,9 @@ Se la scarpa rifiuta il pairing / If the shoe refuses to pair: reset di sistema 
 3. Cancella la scarpa dal Bluetooth del telefono / Forget the shoe in the phone's Bluetooth settings.
 
 ## Licenza / License
-Il codice e' open source: aggiungi un file LICENSE con la licenza scelta da The Citadel prima di pubblicare il repository (i termini d'uso rimandano a quella licenza).
-The code is open source: add a LICENSE file with the license chosen by The Citadel before publishing the repository (the terms of use refer to it).
+IT: Apache License 2.0, vedi [LICENSE](LICENSE) e [NOTICE](NOTICE). Le versioni modificate non devono presentarsi come la versione ufficiale di The Citadel. Progetto non affiliato a Nike.
+
+EN: Apache License 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). Modified versions must not present themselves as the official version of The Citadel. Not affiliated with Nike.
 
 ## Cosa non c'e' di proposito / Deliberately not included
 Aggiornamento firmware, reset di fabbrica, scrittura dell'ID prodotto, comandi di debug.
