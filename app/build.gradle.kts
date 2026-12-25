@@ -20,8 +20,8 @@ android {
         applicationId = "org.adaptopen.nike"
         minSdk = 26
         targetSdk = 34
-        versionCode = 6
-        versionName = "2.0.2"
+        versionCode = 7
+        versionName = "2.0.3"
     }
     signingConfigs {
         if (keys.isNotEmpty()) create("release") {

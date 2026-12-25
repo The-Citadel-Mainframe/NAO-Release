@@ -20,7 +20,6 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import org.adaptopen.nike.core.*
 
-private val BOTH = setOf(Side.LEFT, Side.RIGHT)
 
 private fun status(s: LinkState?) = S.t(
     when (s) {
@@ -130,19 +129,7 @@ fun Controls(c: Controller, ui: UiState, sides: Set<Side>, back: () -> Unit, con
                 }
             } }
         }
-        Panel(S.t("lights_title")) {
-            val colors = listOf(
-                "red" to Triple(255, 0, 0), "green" to Triple(0, 255, 0), "blue" to Triple(0, 0, 255),
-                "white" to Triple(255, 255, 255), "off" to Triple(0, 0, 0)
-            )
-            colors.chunked(3).forEach { row ->
-                Row(Modifier.fillMaxWidth()) {
-                    row.forEach { (key, rgb) ->
-                        Btn(S.t(key), Modifier.weight(1f)) { c.each(sides) { it.setLed(rgb.first, rgb.second, rgb.third) } }
-                    }
-                }
-            }
-        }
+        LightsPanel(c, ui, sides)
         Panel(S.t("other_title")) {
             Btn(S.t("identify"), Modifier.fillMaxWidth()) { c.each(sides) { it.identify() } }
             Btn(S.t("battery_refresh"), Modifier.fillMaxWidth()) { c.each(sides) { it.readBattery() } }

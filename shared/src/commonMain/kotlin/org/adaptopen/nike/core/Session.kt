@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
@@ -13,6 +14,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 class BatteryInfo(val percent: Int, val millivolts: Int, val tempC: Double, val state: Int)
@@ -196,11 +198,13 @@ class ShoeSession(
             ?: log(S.t("l_unexpected", label, f.type, f.action, Pb.describe(f.payload)))
     }
 
-    private suspend fun request(type: Int, payload: ByteArray = ByteArray(0), timeoutMs: Long = 5000): Frame {
+    private suspend fun request(
+        type: Int, payload: ByteArray = ByteArray(0), timeoutMs: Long = 5000, action: Int = Action.REQUEST
+    ): Frame {
         val d = CompletableDeferred<Frame>()
         pending[type] = d
         try {
-            sendFrame(Frame(type, Action.REQUEST, payload))
+            sendFrame(Frame(type, action, payload))
             return withTimeoutOrNull(timeoutMs) { d.await() } ?: error(S.t("ex_timeout", type))
         } finally {
             pending.remove(type)
@@ -327,6 +331,7 @@ class ShoeSession(
                 var steps = 0
                 var unchanged = 0
                 var lastSeen = position
+                val from = position
                 try {
                     while (moving && state == LinkState.AUTHENTICATED) {
                         request(Op.SERVO_MOVE, Pb.int32(1, direction), 2000)
@@ -348,6 +353,7 @@ class ShoeSession(
                     log(S.t("l_move_stopped", label, e.message ?: ""))
                 } finally {
                     moving = false
+                    log(S.t("l_moved", label, S.t(if (direction == DIR_TIGHTEN) "tighten" else "loosen"), from, position))
                 }
             }
         }
@@ -362,9 +368,54 @@ class ShoeSession(
     fun getPreset() = send(S.t("c_preset_q"), Op.SERVO_PRESET_GET)
     fun getLed() = send(S.t("c_led_q"), Op.GET_LED_BASE)
     fun footSensor(on: Boolean) = send(S.t(if (on) "c_foot_on" else "c_foot_off"), Op.FOOT_SENSOR, Pb.bool(1, on))
-    fun setLed(r: Int, g: Int, b: Int, mode: Int = 0) = send(
-        S.t("c_led", r, g, b), Op.SET_LED_BASE,
-        Pb.concat(Pb.uint32(1, r.toLong()), Pb.uint32(2, g.toLong()), Pb.uint32(3, b.toLong()), Pb.int32(4, mode))
-    )
+
+    // ---------------------------------------------------------------- luci
+
+    /** Comando che accende la luce di questa scarpa, trovato dalla prova luci. */
+    var lightMethod: LightMethod
+        get() = LightMethod.entries.firstOrNull { it.name == storage.get("light_$address") } ?: LightMethod.BASE
+        set(m) { storage.put("light_$address", m.name); log(S.t("l_light_method", label, m.name)) }
+
+    /**
+     * Imposta il colore e aspetta la risposta. Non si interrompe a meta': un messaggio
+     * lasciato a meta' bloccherebbe quelli dopo.
+     */
+    suspend fun light(c: Rgb, method: LightMethod = lightMethod, logged: Boolean = false): Boolean =
+        withContext(NonCancellable) {
+            commandMutex.withLock {
+                if (state != LinkState.AUTHENTICATED) return@withLock false
+                try {
+                    val replies = method.frames(c).map { f ->
+                        val r = request(f.type, f.payload, 2000, f.action)
+                        f.type.toString(16).uppercase() + ":" + listOf("REQ", "ACK", "NAK", "EVT")[r.action]
+                    }
+                    if (logged) log(S.t("l_light", label, c, method.name, replies.joinToString(" ")))
+                    true
+                } catch (e: Exception) {
+                    log(S.t("l_cmd_error", label, "LED $c", e.message ?: ""))
+                    false
+                }
+            }
+        }
+
+    /** Sola lettura: stato delle luci e versioni, per confrontare le due scarpe nel log. */
+    suspend fun logLightInfo() = commandMutex.withLock {
+        for ((name, type, payload) in listOf(
+            Triple("LED base", Op.GET_LED_BASE, ByteArray(0)), Triple("LED intensity", Op.GET_LED_INTENSITY, ByteArray(0)),
+            Triple("LED color 4", Op.GET_COLOR, Pb.uint32(1, 4)), Triple("BLE fw", Op.GET_BLE_FW, ByteArray(0)),
+            Triple("MCU fw", Op.GET_MCU_FW, ByteArray(0))
+        )) {
+            if (state != LinkState.AUTHENTICATED) return@withLock
+            try {
+                val r = request(type, payload, 2000)
+                log("$label $name -> ${listOf("REQ", "ACK", "NAK", "EVT")[r.action]} ${Pb.describe(r.payload)}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log("$label $name -> ${e.message}")
+            }
+        }
+    }
+
     fun raw(type: Int, payload: ByteArray) = send("RAW 0x" + type.toString(16), type, payload)
 }

@@ -1,6 +1,6 @@
 package org.adaptopen.nike.core
 
-const val APP_VERSION = "2.0.2"
+const val APP_VERSION = "2.0.3"
 const val REPO_URL = "https://github.com/The-Citadel-Mainframe/NAO-Release"
 const val LATEST_URL = "https://api.github.com/repos/The-Citadel-Mainframe/NAO-Release/releases/latest"
 const val DISCORD_URL = "https://discord.gg/CBAVmcbUM5"

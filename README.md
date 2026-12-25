@@ -31,7 +31,7 @@ Agli avvii successivi NAO si ricollega da sola. Il collegamento manuale è in Av
 | Entrambe | Comandi e preset su una scarpa o su tutte e due insieme |
 | Preset | 3 posizioni salvabili e rinominabili per scarpa, anche da widget |
 | Batteria | Livello di ogni scarpa e avviso sotto la soglia scelta |
-| Luci | Rosso, verde, blu, bianco, spente |
+| Luci | 8 colori, fissi o lampeggianti, ciclo colori, velocità regolabile. Restano attive a schermo spento e si spengono a batteria bassa. **Una luce non si accende?** prova altri comandi |
 | Aggiornamenti | Controllo, download e installazione dall'app |
 | Avanzate | Log da inviare o copiare, numero di serie, console comandi |
 
@@ -74,7 +74,7 @@ NAO reconnects by itself on later launches. Manual connection is under Advanced.
 | Both | Commands and presets on one shoe or on both together |
 | Presets | 3 positions per shoe, can be renamed, also available from a widget |
 | Battery | Level of each shoe and alert below the chosen threshold |
-| Lights | Red, green, blue, white, off |
+| Lights | 8 colors, fixed or blinking, color cycle, adjustable speed. They stay on with the screen off and turn off at low battery. **A light does not turn on?** tries other commands |
 | Updates | Check, download and install from the app |
 | Advanced | Log to send or copy, serial number, command console |
 

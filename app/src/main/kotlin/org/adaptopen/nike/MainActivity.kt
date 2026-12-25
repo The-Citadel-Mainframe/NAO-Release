@@ -47,7 +47,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (nao.ble.hasPermissions() && nao.controller.ui.value.guide == null) nao.controller.scan(true)
+        if (requestCode == 1 && nao.ble.hasPermissions() && nao.controller.ui.value.guide == null) nao.controller.scan(true)
     }
 
     override fun onResume() {

@@ -5,11 +5,15 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** Servizi di piattaforma non legati al Bluetooth. */
 interface SystemPort {
@@ -23,6 +27,9 @@ interface SystemPort {
     fun timestamp(): String
     fun languageIsItalian(): Boolean
     fun presetsChanged()
+    /** Effetto luci attivo: tiene viva l'app a schermo spento e mostra la notifica con Stop. */
+    fun lightsActive(on: Boolean)
+    fun today(): String
 }
 
 data class Preset(val name: String, val position: Int?)
@@ -45,7 +52,9 @@ data class UiState(
     val lowBattery: Int = 20,
     val vibration: Boolean = true,
     val revision: Int = 0,
-    val guide: GuideUi? = null
+    val guide: GuideUi? = null,
+    val light: LightUi? = null,
+    val lightTest: LightTestUi? = null
 ) {
     fun shoe(s: Side) = shoes[s] ?: ShoeUi()
 }
@@ -67,6 +76,10 @@ class Controller(
     private var scanJob: Job? = null
     private var guideJob: Job? = null
     private var pendingUpdate: Release? = null
+    private var saveJob: Job? = null
+    private var lightJob: Job? = null
+    private var lightTestJob: Job? = null
+    private val lightMutex = Mutex() // un solo effetto alla volta anche con tocchi ravvicinati
 
     private val _ui = MutableStateFlow(UiState())
     val ui: StateFlow<UiState> = _ui
@@ -75,6 +88,8 @@ class Controller(
         S.lang = storage.get("lang") ?: if (system.languageIsItalian()) "it" else "en"
         _ui.update {
             it.copy(
+                // il log resta tra un avvio e l'altro
+                log = (storage.get("log") ?: "") + "=== NAO $APP_VERSION, ${system.today()} ===\n",
                 lang = S.lang,
                 lowBattery = storage.get("low_battery")?.toIntOrNull() ?: 20,
                 vibration = storage.get("vibration") != "0"
@@ -100,9 +115,12 @@ class Controller(
     fun shareLog() = system.share("NAO $APP_VERSION\n${system.device()}\n\n${_ui.value.log}")
     fun buzz(ms: Long = 25) { if (_ui.value.vibration) system.vibrate(ms) }
 
-    fun log(msg: String) = _ui.update {
-        val t = it.log + system.timestamp() + " " + msg + "\n"
-        it.copy(log = if (t.length > 30_000) t.takeLast(24_000) else t)
+    fun log(msg: String) {
+        _ui.update {
+            val t = it.log + system.timestamp() + " " + msg + "\n"
+            it.copy(log = if (t.length > 30_000) t.takeLast(24_000) else t)
+        }
+        if (saveJob?.isActive != true) saveJob = scope.launch { delay(2000); storage.put("log", _ui.value.log) }
     }
 
     // ------------------------------------------------------------ scansione e connessioni
@@ -377,6 +395,80 @@ class Controller(
             }
             applyPreset(wanted, slot)
         }
+    }
+
+    // ------------------------------------------------------------ luci
+
+    /** Avvia o cambia l'effetto. Resta attivo finche' non si spegne, anche a schermo spento. */
+    fun startLight(l: LightUi) {
+        scope.launch { lightMutex.withLock {
+            if (ready(l.sides).isEmpty()) return@withLock
+            val old = _ui.value.light
+            lightJob?.cancelAndJoin()
+            // le scarpe uscite dall'effetto si spengono
+            old?.sides?.minus(l.sides)?.forEach { sessions[it]?.light(Rgb.OFF) }
+            log(S.t("l_effect", l.mode.name, l.color, l.speed, l.sides.joinToString(" ") { it.tag }))
+            _ui.update { it.copy(light = l) }
+            if (old == null) system.lightsActive(true)
+            lightJob = scope.launch { runLight(l) }
+        } }
+    }
+
+    private suspend fun runLight(l: LightUi) {
+        var n = 0
+        var missing = 0L
+        var sinceBattery = 0L
+        while (true) {
+            val (color, hold) = l.step(n)
+            val on = l.sides.mapNotNull { sessions[it] }.filter { it.state == LinkState.AUTHENTICATED }
+            if (on.any { s -> s.battery?.let { it.percent <= _ui.value.lowBattery } == true }) {
+                log(S.t("l_effect_battery"))
+                scope.launch { endLight() }
+                return
+            }
+            // scarpe scollegate: si aspetta la riconnessione per un minuto
+            missing = if (on.isEmpty()) missing + hold else 0
+            if (missing > 60_000) { scope.launch { endLight() }; return }
+            coroutineScope { on.forEach { s -> launch { s.light(color, logged = n == 0) } } }
+            sinceBattery += hold
+            if (sinceBattery >= 60_000) { sinceBattery = 0; on.forEach { it.readBattery() } }
+            delay(hold)
+            n++
+        }
+    }
+
+    private suspend fun endLight() = lightMutex.withLock {
+        val l = _ui.value.light ?: return@withLock
+        lightJob?.cancelAndJoin()
+        _ui.update { it.copy(light = null) }
+        system.lightsActive(false)
+        l.sides.forEach { sessions[it]?.light(Rgb.OFF) }
+        log(S.t("l_effect_end"))
+    }
+
+    /** Spegne le luci; con un effetto in corso lo ferma. */
+    fun lightsOff(sides: Set<Side> = BOTH) {
+        scope.launch { if (_ui.value.light != null) endLight() else ready(sides).forEach { (_, s) -> s.light(Rgb.OFF, logged = true) } }
+    }
+
+    private val tester = LightTest { t -> _ui.update { it.copy(lightTest = t) } }
+
+    /** Prova guidata: trova il comando che accende la luce di ogni scarpa. */
+    fun startLightTest(sides: Set<Side>) {
+        scope.launch {
+            if (_ui.value.light != null) endLight()
+            lightTestJob?.cancel()
+            lightTestJob = scope.launch {
+                ready(sides).forEach { (side, s) -> tester.run(side, s) }
+                _ui.update { it.copy(lightTest = null) }
+            }
+        }
+    }
+
+    fun lightAnswer(a: LightAnswer) { log(S.t("l_light_answer", a.name)); tester.answer(a) }
+
+    fun stopLightTest() {
+        scope.launch { lightTestJob?.cancelAndJoin(); _ui.update { it.copy(lightTest = null) } }
     }
 
     // ------------------------------------------------------------ aggiornamenti

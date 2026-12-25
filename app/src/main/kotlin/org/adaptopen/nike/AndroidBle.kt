@@ -40,7 +40,7 @@ class AndroidBle(private val app: Context) : BlePort {
         else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
 
     override fun hasPermissions() = needed().all { app.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
-    override fun requestPermissions() { activity.get()?.requestPermissions(needed(), 1) }
+    override fun requestPermissions() { activity.get()?.let { a -> a.runOnUiThread { a.requestPermissions(needed(), 1) } } }
     override fun isEnabled() = adapter?.isEnabled == true
     override fun requestEnable() {
         try { activity.get()?.startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) } catch (_: Exception) {}

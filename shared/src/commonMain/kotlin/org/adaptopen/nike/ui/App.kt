@@ -69,6 +69,10 @@ fun App(
                             Btn(S.t("skip"), Modifier.fillMaxWidth()) { c.starDone() }
                         }
                     }
+                    ui.lightTest != null -> {
+                        backHandler(true) { c.stopLightTest() }
+                        ui.lightTest?.let { LightTestScreen(c, it) }
+                    }
                     ui.guide != null -> {
                         backHandler(true) { c.stopGuide() }
                         ui.guide?.let { GuideScreen(c, it) }

@@ -16,7 +16,7 @@ class NaoApp : Application() {
         super.onCreate()
         ble = AndroidBle(this)
         controller = Controller(
-            ble, AndroidSystem(this), AndroidStorage(this), AndroidCrypto(), GitHubUpdater(this),
+            ble, AndroidSystem(this) { ble.activity.get() }, AndroidStorage(this), AndroidCrypto(), GitHubUpdater(this),
             Dispatchers.Default.limitedParallelism(1)
         )
     }

@@ -39,5 +39,7 @@ interface BlePort {
 
 enum class Side(val tag: String) { LEFT("SX"), RIGHT("DX") }
 
+val BOTH: Set<Side> = Side.entries.toSet()
+
 val Side.title: String get() = S.t(if (this == Side.LEFT) "side_left_title" else "side_right_title")
 val Side.short: String get() = S.t(if (this == Side.LEFT) "side_left" else "side_right")

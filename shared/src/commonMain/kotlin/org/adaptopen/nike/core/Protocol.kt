@@ -25,6 +25,12 @@ object Op {
     const val AUTHENTICATION_CHALLENGE = 0x71
     const val SET_LED_BASE = 0x82        // payload: R,G,B,modo (vedi note)
     const val GET_LED_BASE = 0x83
+    const val GET_LED_INTENSITY = 0xD4
+    const val GET_BLE_FW = 0xD5
+    const val GET_MCU_FW = 0xD6
+    const val GET_COLOR = 0xDD           // payload: campo1 = numero del colore
+    const val SET_COLOR = 0xDE           // payload: campo1 = numero del colore, 2-4 = R,G,B per 256
+    const val ANIMATION_STOP = 0xED      // payload vuoto
 
     /** Tabella completa dei comandi "sicuri" (nomi originali dell'app). Quelli di fabbrica/firmware sono esclusi di proposito. */
     val table: Map<String, Int> = mapOf(
