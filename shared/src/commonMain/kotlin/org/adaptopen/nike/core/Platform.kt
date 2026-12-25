@@ -25,6 +25,8 @@ interface BlePort {
     fun hasPermissions(): Boolean
     fun requestPermissions()
     fun isEnabled(): Boolean
+    /** Chiede al sistema di accendere il Bluetooth. */
+    fun requestEnable()
     /** Restituisce false se la scansione non parte. */
     fun startScan(nikeOnly: Boolean, onFound: (Found) -> Unit, onFail: (Int) -> Unit): Boolean
     fun stopScan()

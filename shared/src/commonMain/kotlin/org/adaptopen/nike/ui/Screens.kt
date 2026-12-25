@@ -35,7 +35,7 @@ private fun status(s: LinkState?) = S.t(
 )
 
 @Composable
-private fun Header(title: String, onBack: () -> Unit) {
+internal fun Header(title: String, onBack: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Btn("<", Modifier.width(56.dp), onClick = onBack)
         T(title.uppercase(), Modifier.padding(start = 10.dp), size = 26)
@@ -49,8 +49,13 @@ fun Dashboard(c: Controller, ui: UiState, go: (Screen) -> Unit) = Page {
         Btn(S.t("settings")) { go(Screen.Settings) }
     }
     (ui.update as? UpdateState.Available)?.let {
-        Btn(S.t("up_found", it.release.tag), Modifier.fillMaxWidth(), selected = true) { go(Screen.Settings) }
+        Btn(S.t("up_found", it.release.tag) + "\n" + S.t("up_install"), Modifier.fillMaxWidth(), selected = true) {
+            c.installUpdate(it.release)
+            go(Screen.Settings)
+        }
     }
+    if (Side.entries.any { ui.shoe(it).state != LinkState.AUTHENTICATED })
+        Btn(S.t("guide_btn"), Modifier.fillMaxWidth(), selected = true) { c.startGuide() }
     Row(Modifier.fillMaxWidth()) {
         Side.entries.forEach { side ->
             val shoe = ui.shoe(side)
@@ -67,7 +72,7 @@ fun Dashboard(c: Controller, ui: UiState, go: (Screen) -> Unit) = Page {
     Side.entries.filter { ui.shoe(it).refused }.forEach { side ->
         Panel(side.short + " - " + S.t("refused_title")) {
             T(S.t("refused_help"), size = 16, color = C.Text2)
-            Btn(S.t("forget_pairing"), Modifier.fillMaxWidth()) { c.forget(side) }
+            Btn(S.t("refused_fix"), Modifier.fillMaxWidth(), selected = true) { c.startGuide(side) }
         }
     }
     Panel(S.t("both")) {
@@ -76,7 +81,7 @@ fun Dashboard(c: Controller, ui: UiState, go: (Screen) -> Unit) = Page {
         }
         Btn(S.t("controls") + " " + S.t("both"), Modifier.fillMaxWidth()) { go(Screen.Controls(BOTH)) }
     }
-    Panel(S.t("find_title")) {
+    Panel(S.t("manual_title")) {
         var nikeOnly by remember { mutableStateOf(true) }
         Btn(S.t("filter_nike") + ": " + if (nikeOnly) S.t("on") else "NO", Modifier.fillMaxWidth()) { nikeOnly = !nikeOnly }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -252,6 +257,7 @@ fun Console(c: Controller, ui: UiState, back: () -> Unit) = Page {
         if (error.isNotEmpty()) T(error)
     }
     Panel(S.t("log_title")) {
+        Btn(S.t("share_log"), Modifier.fillMaxWidth()) { c.shareLog() }
         Btn(S.t("copy_log"), Modifier.fillMaxWidth()) { c.copyLog() }
         SelectionContainer { T(ui.log.takeLast(8000).ifEmpty { S.t("ready_log") }, size = 14, color = C.Text2) }
     }

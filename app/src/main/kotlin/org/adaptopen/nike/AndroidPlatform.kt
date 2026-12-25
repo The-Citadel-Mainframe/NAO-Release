@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.provider.Settings
 import org.adaptopen.nike.core.CryptoEngine
 import org.adaptopen.nike.core.Storage
 import org.adaptopen.nike.core.SystemPort
@@ -64,6 +65,18 @@ class AndroidSystem(private val app: Context) : SystemPort {
     override fun copy(text: String) {
         (app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("log", text))
     }
+
+    override fun share(text: String) {
+        val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+        try { app.startActivity(Intent.createChooser(i, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
+    }
+
+    override fun openAppSettings() {
+        val i = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + app.packageName))
+        try { app.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
+    }
+
+    override fun device() = Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE
 
     @Synchronized
     override fun timestamp(): String = time.format(Date())

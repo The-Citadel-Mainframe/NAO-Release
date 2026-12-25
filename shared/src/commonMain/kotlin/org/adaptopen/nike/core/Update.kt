@@ -32,6 +32,8 @@ fun isNewer(remote: String, local: String): Boolean {
 }
 
 interface Updater {
+    /** True se Android permette a NAO di installare app. */
+    fun canInstall(): Boolean
     /** Ultima release pubblicata, oppure null se il repository non ne ha con un APK. */
     suspend fun latest(): Release?
     suspend fun install(release: Release, onState: (UpdateState) -> Unit)

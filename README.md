@@ -15,14 +15,14 @@ App Android gratuita e open source per controllare le Nike Adapt BB 2.0 via Blue
 ### Installazione
 1. Dal telefono, apri [l'ultima release](https://github.com/The-Citadel-Mainframe/NAO-Release/releases/latest) e scarica il file `.apk`.
 2. Apri il file e, se richiesto, consenti l'installazione da questa origine.
-3. Se hai la versione 1.5, disinstallala prima: la firma è diversa. Preset e pairing vanno rifatti; se la scarpa rifiuta, segui [questa procedura](#se-il-pairing-viene-rifiutato).
+3. Se hai la versione 1.5, disinstallala prima: la firma è diversa. Preset e pairing vanno rifatti: ti guida l'app.
 
 ### Primo collegamento
-1. In **Trova e collega** premi **Cerca scarpe** e concedi i permessi Bluetooth.
-2. Collega una scarpa alla volta, scegliendo **Sinistra** o **Destra**. Il lato rilevato è segnato con `*`.
-3. Accetta la richiesta di accoppiamento di Android.
-4. Quando lo stato è **pairing in corso**, premi un pulsante sulla scarpa entro 30 secondi.
-5. Ripeti con l'altra scarpa. Agli avvii successivi NAO si ricollega da sola.
+1. Premi **Collega le scarpe** nella Home.
+2. Segui i passi sullo schermo. NAO cerca le scarpe, le collega una alla volta e dice quando premere un pulsante sulla scarpa.
+3. Se una scarpa è ancora accoppiata a un'altra app o a un altro telefono, NAO mostra come resettarla e poi riprova.
+
+Agli avvii successivi NAO si ricollega da sola. Il collegamento manuale resta disponibile nella Home.
 
 ### Funzioni
 | Funzione | Descrizione |
@@ -33,13 +33,14 @@ App Android gratuita e open source per controllare le Nike Adapt BB 2.0 via Blue
 | Batteria | Livello di ogni scarpa e avviso sotto la soglia scelta |
 | Luci | Rosso, verde, blu, bianco, spente |
 | Aggiornamenti | Controllo, download e installazione dall'app |
-| Avanzate | Log, numero di serie, console comandi |
+| Avanzate | Log da inviare o copiare, numero di serie, console comandi |
 
 ### Se il pairing viene rifiutato
+La procedura guidata mostra questi passi quando servono:
 1. Tieni premuti entrambi i pulsanti della scarpa per 5 secondi e rilasciali quando i LED sono rossi.
 2. Tieni premuto un pulsante; quando le luci si accendono premi l'altro 3 volte, fino al verde.
-3. Rimuovi la scarpa dalle impostazioni Bluetooth del telefono.
-4. Se era già stata collegata a NAO, usa **Avanzate > Dimentica pairing**, poi ricollegala.
+
+Se non basta, premi **Invia log** e mandalo sul server Discord.
 
 ### Privacy
 Nessun account, pubblicità o statistica. Internet serve solo per gli aggiornamenti da GitHub. Chiavi e preset restano sul telefono.
@@ -55,14 +56,14 @@ Free, open-source Android app to control Nike Adapt BB 2.0 shoes over Bluetooth,
 ### Installation
 1. On your phone, open the [latest release](https://github.com/The-Citadel-Mainframe/NAO-Release/releases/latest) and download the `.apk` file.
 2. Open the file and, if asked, allow installation from this source.
-3. If you have version 1.5, uninstall it first: the signature is different. Presets and pairing must be set up again; if the shoe refuses, follow [this procedure](#if-pairing-is-refused).
+3. If you have version 1.5, uninstall it first: the signature is different. Presets and pairing must be set up again: the app guides you.
 
 ### First connection
-1. Under **Find and connect** tap **Scan** and grant the Bluetooth permissions.
-2. Connect one shoe at a time, choosing **Left** or **Right**. The detected side is marked with `*`.
-3. Accept Android's pairing request.
-4. When the status is **pairing in progress**, press a button on the shoe within 30 seconds.
-5. Repeat with the other shoe. NAO reconnects by itself on later launches.
+1. Tap **Connect the shoes** on the home screen.
+2. Follow the steps on screen. NAO finds the shoes, connects them one at a time and says when to press a button on the shoe.
+3. If a shoe is still paired with another app or phone, NAO shows how to reset it and then tries again.
+
+NAO reconnects by itself on later launches. Manual connection is still available on the home screen.
 
 ### Features
 | Feature | Description |
@@ -73,13 +74,14 @@ Free, open-source Android app to control Nike Adapt BB 2.0 shoes over Bluetooth,
 | Battery | Level of each shoe and alert below the chosen threshold |
 | Lights | Red, green, blue, white, off |
 | Updates | Check, download and install from the app |
-| Advanced | Log, serial number, command console |
+| Advanced | Log to send or copy, serial number, command console |
 
 ### If pairing is refused
+The guided connection shows these steps when they are needed:
 1. Hold both buttons on the shoe for 5 seconds and release them when the LEDs are red.
 2. Hold one button; when the lights come on press the other one 3 times, until green.
-3. Remove the shoe from the phone's Bluetooth settings.
-4. If it was already connected to NAO, use **Advanced > Forget pairing**, then connect it again.
+
+If that is not enough, tap **Send log** and share it on the Discord server.
 
 ### Privacy
 No accounts, ads or analytics. The Internet is used only for updates from GitHub. Keys and presets stay on the phone.

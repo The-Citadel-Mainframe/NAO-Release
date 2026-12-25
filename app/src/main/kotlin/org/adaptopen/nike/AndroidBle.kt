@@ -42,6 +42,9 @@ class AndroidBle(private val app: Context) : BlePort {
     override fun hasPermissions() = needed().all { app.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
     override fun requestPermissions() { activity.get()?.requestPermissions(needed(), 1) }
     override fun isEnabled() = adapter?.isEnabled == true
+    override fun requestEnable() {
+        try { activity.get()?.startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) } catch (_: Exception) {}
+    }
 
     /** Lato dedotto dai dati del produttore, come fa l'app originale. */
     private fun sideOf(r: ScanResult): Side? {

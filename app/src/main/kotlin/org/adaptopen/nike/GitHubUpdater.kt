@@ -30,6 +30,8 @@ class GitHubUpdater(private val app: Context) : Updater {
         }
     }
 
+    override fun canInstall() = app.packageManager.canRequestPackageInstalls()
+
     override suspend fun latest(): Release? = withContext(Dispatchers.IO) {
         val c = open(LATEST_URL)
         try {
@@ -47,7 +49,7 @@ class GitHubUpdater(private val app: Context) : Updater {
     }
 
     override suspend fun install(release: Release, onState: (UpdateState) -> Unit): Unit = withContext(Dispatchers.IO) {
-        if (!app.packageManager.canRequestPackageInstalls()) {
+        if (!canInstall()) {
             app.startActivity(
                 Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + app.packageName))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

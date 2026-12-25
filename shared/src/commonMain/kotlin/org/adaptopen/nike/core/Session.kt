@@ -54,6 +54,9 @@ class ShoeSession(
     /** Falso durante il pairing o dopo un rifiuto: riconnettersi disturberebbe il reset della scarpa. */
     @Volatile var canRetry = true
         private set
+    /** La scarpa aspetta la pressione di un suo pulsante per confermare il pairing. */
+    @Volatile var pressNow = false
+        private set
     val linked get() = link != null
     val active get() = !closed && state != LinkState.DISCONNECTED && state != LinkState.FAILED
 
@@ -168,7 +171,7 @@ class ShoeSession(
     private fun dispatch(f: Frame) {
         if (f.action == Action.EVENT) {
             when (f.type) {
-                Op.EXCHANGE_PUBLIC_KEY -> { refused = false; log(S.t("l_press_button", label)) }
+                Op.EXCHANGE_PUBLIC_KEY -> { refused = false; pressNow = true; log(S.t("l_press_button", label)) }
                 0x05 -> {
                     position = (Pb.firstInt(f.payload, 2) ?: 0L).toInt()
                     onChange()
@@ -202,6 +205,7 @@ class ShoeSession(
 
     private suspend fun pair(): ByteArray {
         sawNakWait = false
+        pressNow = false
         canRetry = false
         log(S.t("l_pairing_start", label))
         val r1 = request(Op.START_AUTH_KEY_GENERATION, timeoutMs = 30_000)

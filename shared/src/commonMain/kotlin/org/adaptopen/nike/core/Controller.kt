@@ -16,6 +16,10 @@ interface SystemPort {
     fun vibrate(ms: Long)
     fun openUrl(url: String)
     fun copy(text: String)
+    fun share(text: String)
+    fun openAppSettings()
+    /** Modello del telefono e versione del sistema, per il log inviato. */
+    fun device(): String
     fun timestamp(): String
     fun languageIsItalian(): Boolean
     fun presetsChanged()
@@ -40,7 +44,8 @@ data class UiState(
     val update: UpdateState = UpdateState.Idle,
     val lowBattery: Int = 20,
     val vibration: Boolean = true,
-    val revision: Int = 0
+    val revision: Int = 0,
+    val guide: GuideUi? = null
 ) {
     fun shoe(s: Side) = shoes[s] ?: ShoeUi()
 }
@@ -60,6 +65,8 @@ class Controller(
     private val warned = HashSet<Side>()
     private val movedFrom = HashMap<Side, Pair<Int, Int>>() // direzione, posizione iniziale
     private var scanJob: Job? = null
+    private var guideJob: Job? = null
+    private var pendingUpdate: Release? = null
 
     private val _ui = MutableStateFlow(UiState())
     val ui: StateFlow<UiState> = _ui
@@ -89,6 +96,8 @@ class Controller(
     private fun bump() = _ui.update { it.copy(revision = it.revision + 1) }
     fun open(url: String) = system.openUrl(url)
     fun copyLog() { system.copy(_ui.value.log); log(S.t("log_copied")) }
+    /** Apre la condivisione di Android con log, versione e telefono. */
+    fun shareLog() = system.share("NAO $APP_VERSION\n${system.device()}\n\n${_ui.value.log}")
     fun buzz(ms: Long = 25) { if (_ui.value.vibration) system.vibrate(ms) }
 
     fun log(msg: String) = _ui.update {
@@ -143,6 +152,50 @@ class Controller(
         }
     }
 
+    // ------------------------------------------------------------ collegamento guidato
+
+    private val guide = Guide(object : GuideHost {
+        override val ble get() = this@Controller.ble
+        override fun showGuide(ui: GuideUi?) = _ui.update { it.copy(guide = ui) }
+        override fun ready(side: Side) = sessions[side]?.state == LinkState.AUTHENTICATED
+        override suspend fun find(side: Side): String? {
+            scan(true)
+            while (_ui.value.scanning) {
+                val best = _ui.value.found.filter { it.side == side }.maxByOrNull { it.rssi }
+                if (best != null) { stopScan(); return best.address }
+                delay(200)
+            }
+            return null
+        }
+        override fun openSession(address: String, side: Side): ShoeSession { open(address, side); return sessions.getValue(side) }
+        override fun forgetNow(side: Side) = this@Controller.forgetNow(side)
+        override fun openAppSettings() = system.openAppSettings()
+        override fun buzz(ms: Long) = this@Controller.buzz(ms)
+    })
+
+    /** `resetSide`: scarpa che ha rifiutato il pairing, da resettare per prima. */
+    fun startGuide(resetSide: Side? = null) {
+        scope.launch {
+            guideJob?.cancel()
+            guideJob = scope.launch {
+                guide.run(resetSide)
+                _ui.update { it.copy(guide = null) }
+            }
+        }
+    }
+
+    fun guideTap(t: GuideTap) = guide.tap(t)
+
+    fun stopGuide() {
+        scope.launch {
+            val side = _ui.value.guide?.side
+            guideJob?.cancel()
+            stopScan()
+            _ui.update { it.copy(guide = null) }
+            side?.let { sessions[it] }?.takeIf { it.active && it.state != LinkState.AUTHENTICATED }?.close()
+        }
+    }
+
     /** Riconnette le ultime scarpe usate. */
     fun autoReconnect() {
         if (!ble.hasPermissions() || !ble.isEnabled()) return
@@ -163,7 +216,10 @@ class Controller(
             sessions[other]?.close(); sessions = sessions - other; storage.put("last_${other.name}", null)
         }
         val s = ShoeSession(address, label(side, address), crypto, storage, dispatcher, ::log,
-            { publish() }, { lost -> if (lost.canRetry) scope.launch { retry(side, lost) } })
+            { publish() }, { lost ->
+                // durante la guida e' lei a decidere se riprovare
+                if (lost.canRetry && _ui.value.guide?.side != side) scope.launch { retry(side, lost) }
+            })
         sessions = sessions + (side to s)
         s.start(ble, if (busy) 1000 else 0)
     }
@@ -190,18 +246,18 @@ class Controller(
     }
 
     /** Cancella chiave e accoppiamento Android, anche a scarpa scollegata. Ferma le riconnessioni. */
-    fun forget(side: Side) {
-        scope.launch {
-            val address = sessions[side]?.address ?: storage.get("last_${side.name}")
-            if (address == null) { log(S.t("no_shoe")); return@launch }
-            sessions[side]?.close()
-            sessions = sessions - side
-            storage.put("last_${side.name}", null)
-            storage.put("key_$address", null)
-            log(S.t("l_key_forgotten", label(side, address)))
-            log(S.t(if (ble.removeBond(address)) "l_removebond_ok" else "l_removebond_fail", label(side, address)))
-            publish()
-        }
+    fun forget(side: Side) { scope.launch { forgetNow(side) } }
+
+    private fun forgetNow(side: Side) {
+        val address = sessions[side]?.address ?: storage.get("last_${side.name}")
+        if (address == null) { log(S.t("no_shoe")); return }
+        sessions[side]?.close()
+        sessions = sessions - side
+        storage.put("last_${side.name}", null)
+        storage.put("key_$address", null)
+        log(S.t("l_key_forgotten", label(side, address)))
+        log(S.t(if (ble.removeBond(address)) "l_removebond_ok" else "l_removebond_fail", label(side, address)))
+        publish()
     }
 
     private fun publish() {
@@ -331,11 +387,18 @@ class Controller(
 
     fun installUpdate(r: Release) {
         if (_ui.value.update is UpdateState.Downloading) return
+        pendingUpdate = r
         _ui.update { it.copy(update = UpdateState.Downloading(0)) }
         scope.launch {
             try { updater.install(r) { s -> _ui.update { it.copy(update = s) } } }
             catch (e: Exception) { _ui.update { it.copy(update = UpdateState.Error(e.message ?: e.toString())) } }
         }
+    }
+
+    /** Al ritorno dalle impostazioni: riprende l'installazione se il permesso e' stato dato. */
+    fun resumeUpdate() {
+        val r = pendingUpdate ?: return
+        if (_ui.value.update is UpdateState.NeedPermission && updater.canInstall()) installUpdate(r)
     }
 
     /** Esito dell'installer di Android. */

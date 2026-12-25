@@ -69,6 +69,10 @@ fun App(
                             Btn(S.t("skip"), Modifier.fillMaxWidth()) { c.starDone() }
                         }
                     }
+                    ui.guide != null -> {
+                        backHandler(true) { c.stopGuide() }
+                        ui.guide?.let { GuideScreen(c, it) }
+                    }
                     else -> {
                         LaunchedEffect(Unit) { c.checkUpdate() }
                         backHandler(screen != Screen.Dashboard) { screen = Screen.Dashboard }
