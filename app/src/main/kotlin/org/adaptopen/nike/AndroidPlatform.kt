@@ -1,0 +1,76 @@
+package org.adaptopen.nike
+
+import android.appwidget.AppWidgetManager
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import org.adaptopen.nike.core.CryptoEngine
+import org.adaptopen.nike.core.Storage
+import org.adaptopen.nike.core.SystemPort
+import java.math.BigInteger
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import javax.crypto.Cipher
+import javax.crypto.spec.SecretKeySpec
+
+class AndroidStorage(ctx: Context) : Storage {
+    private val sp = ctx.getSharedPreferences("nao", Context.MODE_PRIVATE)
+    override fun get(key: String): String? = sp.getString(key, null)
+    override fun put(key: String, value: String?) {
+        sp.edit().apply { if (value == null) remove(key) else putString(key, value) }.apply()
+    }
+}
+
+class AndroidCrypto : CryptoEngine {
+    private fun unsigned(v: BigInteger): ByteArray {
+        val b = v.toByteArray()
+        return if (b.size > 1 && b[0].toInt() == 0) b.copyOfRange(1, b.size) else b
+    }
+    override fun modPow(base: ByteArray, exp: ByteArray, mod: ByteArray) =
+        unsigned(BigInteger(1, base).modPow(BigInteger(1, exp), BigInteger(1, mod)))
+    override fun md5(data: ByteArray): ByteArray = MessageDigest.getInstance("MD5").digest(data)
+    override fun aesEcb(data: ByteArray, key: ByteArray): ByteArray {
+        require(data.size % 16 == 0)
+        val c = Cipher.getInstance("AES/ECB/NoPadding")
+        c.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"))
+        return c.doFinal(data)
+    }
+    override fun random(n: Int) = ByteArray(n).also { SecureRandom().nextBytes(it) }
+}
+
+class AndroidSystem(private val app: Context) : SystemPort {
+    private val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+
+    @Suppress("DEPRECATION")
+    override fun vibrate(ms: Long) {
+        val v = app.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+        v.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
+    }
+
+    override fun openUrl(url: String) {
+        try { app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        catch (_: Exception) {}
+    }
+
+    override fun copy(text: String) {
+        (app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("log", text))
+    }
+
+    @Synchronized
+    override fun timestamp(): String = time.format(Date())
+    override fun languageIsItalian() = Locale.getDefault().language == "it"
+
+    override fun presetsChanged() {
+        val m = AppWidgetManager.getInstance(app)
+        PresetWidget.render(app, m, m.getAppWidgetIds(ComponentName(app, PresetWidget::class.java)))
+    }
+}

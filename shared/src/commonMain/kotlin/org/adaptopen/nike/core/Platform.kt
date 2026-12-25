@@ -1,0 +1,38 @@
+package org.adaptopen.nike.core
+
+/** Contratto tra il codice condiviso e la piattaforma (Android oggi, iOS nella 2.1.0). */
+interface Storage {
+    fun get(key: String): String?
+    fun put(key: String, value: String?)
+}
+
+/** Eventi di un collegamento BLE. Possono arrivare da qualunque thread. */
+interface LinkListener {
+    fun onReady()
+    fun onNotify(data: ByteArray)
+    fun onClosed(failed: Boolean)
+}
+
+interface BleLink {
+    /** Scrive sulla caratteristica di comando e aspetta la conferma. */
+    suspend fun write(data: ByteArray): Boolean
+    fun removeBond(): Boolean
+    fun close()
+}
+
+data class Found(val address: String, val name: String?, val rssi: Int, val side: Side?)
+
+interface BlePort {
+    fun hasPermissions(): Boolean
+    fun requestPermissions()
+    fun isEnabled(): Boolean
+    /** Restituisce false se la scansione non parte. */
+    fun startScan(nikeOnly: Boolean, onFound: (Found) -> Unit, onFail: (Int) -> Unit): Boolean
+    fun stopScan()
+    fun connect(address: String, label: String, listener: LinkListener, log: (String) -> Unit): BleLink?
+}
+
+enum class Side(val tag: String) { LEFT("SX"), RIGHT("DX") }
+
+val Side.title: String get() = S.t(if (this == Side.LEFT) "side_left_title" else "side_right_title")
+val Side.short: String get() = S.t(if (this == Side.LEFT) "side_left" else "side_right")

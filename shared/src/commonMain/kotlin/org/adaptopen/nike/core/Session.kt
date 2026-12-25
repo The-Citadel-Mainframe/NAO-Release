@@ -1,0 +1,350 @@
+package org.adaptopen.nike.core
+
+import kotlin.concurrent.Volatile
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+
+class BatteryInfo(val percent: Int, val millivolts: Int, val tempC: Double, val state: Int)
+
+enum class LinkState { DISCONNECTED, CONNECTING, READY, AUTHENTICATING, AUTHENTICATED, FAILED }
+
+const val DIR_TIGHTEN = 1
+const val DIR_LOOSEN = 3
+
+/**
+ * Sessione con UNA scarpa: frammentazione, controllo di flusso, pairing, autenticazione e comandi.
+ * Porting di ShoeLink 1.5. `dispatcher` deve eseguire un solo blocco alla volta.
+ * Ogni istanza vale per una sola connessione: close() libera tutto.
+ */
+class ShoeSession(
+    val address: String,
+    val label: String,
+    private val crypto: CryptoEngine,
+    private val storage: Storage,
+    dispatcher: CoroutineDispatcher,
+    private val log: (String) -> Unit,
+    private val onChange: () -> Unit,
+    private val onLost: (ShoeSession) -> Unit = {}
+) : LinkListener {
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+    private var link: BleLink? = null
+
+    @Volatile var state = LinkState.DISCONNECTED
+        private set
+    @Volatile var position: Int? = null
+        private set
+    @Volatile var battery: BatteryInfo? = null
+        private set
+    @Volatile private var closed = false
+
+    private var sendSeq = 0
+    private var windowBase = 0
+    private val windowMoved = Channel<Unit>(Channel.CONFLATED)
+    private var recvCount = 0
+    private var ackBase = 0
+    private val gather = ArrayList<ByteArray>()
+    private val incoming = Channel<ByteArray>(Channel.UNLIMITED)
+    private val pending = HashMap<Int, CompletableDeferred<Frame>>()
+    private var sawNakWait = false
+    private val commandMutex = Mutex()
+    private var moveJob: Job? = null
+    private var timeoutJob: Job? = null
+
+    init {
+        scope.launch { for (d in incoming) process(d) }
+    }
+
+    fun start(port: BlePort) {
+        set(LinkState.CONNECTING)
+        log(S.t("l_connecting", label))
+        link = port.connect(address, label, this, log)
+        if (link == null) { finish(LinkState.FAILED, true); return }
+        // il pairing Android richiede la conferma dell'utente: margine ampio
+        timeoutJob = scope.launch {
+            delay(45_000)
+            if (state == LinkState.CONNECTING) { log(S.t("l_conn_timeout", label)); finish(LinkState.FAILED, true) }
+        }
+    }
+
+    /** Usato dai test per collegare un BLE finto. */
+    fun attach(l: BleLink) { link = l; set(LinkState.CONNECTING) }
+
+    private fun set(s: LinkState) { state = s; onChange() }
+
+    private fun finish(end: LinkState, lost: Boolean) {
+        if (closed) return
+        closed = true
+        pending.values.forEach { it.completeExceptionally(IllegalStateException(S.t("ex_disconnected"))) }
+        pending.clear()
+        link?.close()
+        link = null
+        set(end)
+        scope.cancel()
+        if (lost) onLost(this)
+    }
+
+    /** Chiusura chiesta dall'utente: nessuna riconnessione, vale anche a connessione in corso. */
+    fun close() = finish(LinkState.DISCONNECTED, false)
+
+    fun forgetKey() {
+        storage.put("key_$address", null)
+        log(S.t("l_key_forgotten", label))
+        val ok = link?.removeBond() == true
+        log(S.t(if (ok) "l_removebond_ok" else "l_removebond_fail", label))
+    }
+
+    override fun onReady() {
+        scope.launch {
+            set(LinkState.READY)
+            commandMutex.withLock { authenticate() }
+        }
+    }
+
+    override fun onNotify(data: ByteArray) { incoming.trySend(data) }
+
+    override fun onClosed(failed: Boolean) {
+        scope.launch { finish(if (failed) LinkState.FAILED else LinkState.DISCONNECTED, true) }
+    }
+
+    // ---------------------------------------------------------------- trasporto
+
+    private suspend fun sendFrame(f: Frame) {
+        val frags = Transport.fragment(f.encode(), sendSeq)
+        sendSeq = (sendSeq + frags.size) % 64
+        for (frag in frags) {
+            val l = link ?: error(S.t("ex_disconnected"))
+            if (!l.write(frag)) error(S.t("ex_write_failed"))
+            val seq = frag[0].toInt() and 0x3F
+            val last = (frag[0].toInt() and 0x80) != 0
+            if (!last && Transport.dist(windowBase, seq) >= 4) {
+                withTimeoutOrNull(1500) { while (Transport.dist(windowBase, seq) >= 4) windowMoved.receive() }
+            }
+        }
+    }
+
+    private fun process(data: ByteArray) {
+        if (data.isEmpty()) return
+        recvCount++
+        val h = data[0].toInt() and 0xFF
+        if (h and 0x40 != 0) { // controllo di flusso
+            val s = h and 0x3F
+            val kind = if (data.size >= 2) data[1].toInt() else 0
+            if (kind == 0) { windowBase = (s + 1) % 64; windowMoved.trySend(Unit) }
+            else log(S.t("l_resend", label, hex(data)))
+            return
+        }
+        val seq = h and 0x3F
+        val last = (h and 0x80) != 0
+        gather.add(data.copyOfRange(1, data.size))
+        if (recvCount > 1 && Transport.dist(ackBase, seq) == 1) {
+            scope.launch { link?.write(byteArrayOf((0xC0 or seq).toByte(), 0)) }
+            ackBase = (seq + 1) % 64
+        }
+        if (last) {
+            val sink = ByteSink()
+            gather.forEach { sink.write(it) }
+            gather.clear()
+            val msg = sink.toByteArray()
+            val f = Frame.decode(msg)
+            if (f == null) log(S.t("l_bad_msg", label, hex(msg))) else dispatch(f)
+        }
+    }
+
+    private fun dispatch(f: Frame) {
+        if (f.action == Action.EVENT) {
+            when (f.type) {
+                Op.EXCHANGE_PUBLIC_KEY -> log(S.t("l_press_button", label))
+                0x05 -> {
+                    position = (Pb.firstInt(f.payload, 2) ?: 0L).toInt()
+                    onChange()
+                }
+                else -> log(S.t("l_event", label, f.type, Pb.describe(f.payload)))
+            }
+            return
+        }
+        // 0x6F "di attesa" inviato durante START_AUTH_KEY_GENERATION: va ignorato
+        if (f.type == Op.EXCHANGE_PUBLIC_KEY && Op.START_AUTH_KEY_GENERATION in pending &&
+            Op.EXCHANGE_PUBLIC_KEY !in pending) {
+            if (!sawNakWait) { sawNakWait = true; log(S.t("l_nak_wait", label)) }
+            return
+        }
+        pending[f.type]?.complete(f)
+            ?: log(S.t("l_unexpected", label, f.type, f.action, Pb.describe(f.payload)))
+    }
+
+    private suspend fun request(type: Int, payload: ByteArray = ByteArray(0), timeoutMs: Long = 5000): Frame {
+        val d = CompletableDeferred<Frame>()
+        pending[type] = d
+        try {
+            sendFrame(Frame(type, Action.REQUEST, payload))
+            return withTimeoutOrNull(timeoutMs) { d.await() } ?: error(S.t("ex_timeout", type))
+        } finally {
+            pending.remove(type)
+        }
+    }
+
+    // ---------------------------------------------------------------- pairing
+
+    private suspend fun pair(): ByteArray {
+        sawNakWait = false
+        log(S.t("l_pairing_start", label))
+        val r1 = request(Op.START_AUTH_KEY_GENERATION, timeoutMs = 30_000)
+        if (r1.action == Action.NAK) error(S.t("ex_pair_refused"))
+        val idx = (Pb.firstInt(r1.payload, 1) ?: 0L).toInt()
+        if (idx !in 0..3) error(S.t("ex_dh_index", idx))
+        log(S.t("l_dh_group", label, idx))
+        val dh = Dh(idx, crypto)
+        val r2 = request(Op.EXCHANGE_PUBLIC_KEY, Pb.bytes(1, dh.publicBytes), 33_000)
+        if (r2.action == Action.NAK) error(S.t("ex_kx_refused"))
+        val peer = Pb.firstBytes(r2.payload, 1) ?: error(S.t("ex_no_pubkey", hex(r2.payload)))
+        return dh.authKey(peer)
+    }
+
+    private suspend fun doAuth(key: ByteArray): Boolean {
+        val r = request(Op.START_AUTHENTICATION, Pb.bytes(1, crypto.random(16)), 8000)
+        if (r.action == Action.NAK) return false
+        val challenge = Pb.firstBytes(r.payload, 2) ?: error(S.t("ex_no_challenge", hex(r.payload)))
+        val r2 = request(Op.AUTHENTICATION_CHALLENGE, Pb.bytes(1, crypto.aesEcb(challenge, key)), 8000)
+        return r2.action != Action.NAK
+    }
+
+    private suspend fun authenticate() {
+        try {
+            timeoutJob?.cancel()
+            set(LinkState.AUTHENTICATING)
+            val stored = storage.get("key_$address")
+            if (stored != null) {
+                log(S.t("l_auth_stored", label))
+                if (doAuth(unhex(stored))) { authenticated("l_authenticated"); return }
+                log(S.t("l_stored_rejected", label))
+                set(LinkState.FAILED); return
+            }
+            for (attempt in 1..2) {
+                val key = pair()
+                if (doAuth(key)) {
+                    storage.put("key_$address", hex(key))
+                    authenticated("l_pair_done"); return
+                }
+                log(S.t("l_auth_after_pair_fail", label, attempt))
+            }
+            set(LinkState.FAILED)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log(S.t("l_pair_error", label, e.message ?: ""))
+            set(LinkState.FAILED)
+        }
+    }
+
+    private fun authenticated(msg: String) {
+        set(LinkState.AUTHENTICATED)
+        log(S.t(msg, label))
+        refresh()
+    }
+
+    // ---------------------------------------------------------------- comandi
+
+    private fun command(name: String, block: suspend () -> Unit) {
+        scope.launch {
+            commandMutex.withLock {
+                if (state != LinkState.AUTHENTICATED) { log(S.t("l_cmd_not_auth", label, name)); return@withLock }
+                try { block() } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                    log(S.t("l_cmd_error", label, name, e.message ?: ""))
+                }
+            }
+        }
+    }
+
+    private fun send(name: String, type: Int, payload: ByteArray = ByteArray(0)) = command(name) {
+        val r = request(type, payload)
+        val a = listOf("REQ", "ACK", "NAK", "EVT").getOrElse(r.action) { "?" }
+        log("$label $name -> $a ${Pb.describe(r.payload)}")
+    }
+
+    private suspend fun fetchPosition(): Int {
+        val r = request(Op.SERVO_POSITION_GET, timeoutMs = 3000)
+        val p = (Pb.firstInt(r.payload, 1) ?: 0L).toInt()
+        position = p
+        onChange()
+        return p
+    }
+
+    fun readPosition(cb: (Int) -> Unit = {}) = command(S.t("c_position_q")) { cb(fetchPosition()) }
+
+    fun readBattery() = command(S.t("c_battery")) {
+        val p = request(Op.BATTERY_GET, timeoutMs = 3000).payload
+        val tb = Pb.parse(p).firstOrNull { it.num == 3 && it.wire == 1 }?.bytes
+        var bits = 0L
+        tb?.let { for (i in 7 downTo 0) bits = (bits shl 8) or (it[i].toLong() and 0xFF) }
+        battery = BatteryInfo(
+            (Pb.firstInt(p, 4) ?: 0L).toInt(), (Pb.firstInt(p, 2) ?: 0L).toInt(),
+            if (tb != null) Double.fromBits(bits) else Double.NaN, (Pb.firstInt(p, 5) ?: 0L).toInt()
+        )
+        onChange()
+    }
+
+    fun refresh() { readPosition(); readBattery() }
+
+    /** Un tocco = un passo; tenendo premuto continua fino al limite. */
+    fun startMove(direction: Int, onLimit: () -> Unit = {}) {
+        if (state != LinkState.AUTHENTICATED) { log(S.t("l_not_ready", label)); return }
+        if (moveJob?.isActive == true) return
+        moving = true
+        moveJob = scope.launch {
+            commandMutex.withLock {
+                var count = 0
+                var steps = 0
+                var unchanged = 0
+                var lastSeen = position
+                try {
+                    while (moving && state == LinkState.AUTHENTICATED) {
+                        request(Op.SERVO_MOVE, Pb.int32(1, direction), 2000)
+                        count++
+                        if (count == 1) {
+                            var waited = 0
+                            while (moving && waited < 280) { delay(20); waited += 20 }
+                        } else {
+                            delay(30)
+                            val p = position
+                            if (p == lastSeen) unchanged++ else { unchanged = 0; lastSeen = p }
+                            if (unchanged >= 10) { log(S.t("l_limit", label)); onLimit(); break }
+                        }
+                        if (++steps > 800) break
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    log(S.t("l_move_stopped", label, e.message ?: ""))
+                } finally {
+                    moving = false
+                }
+            }
+        }
+    }
+
+    @Volatile private var moving = false
+    fun stopMove() { moving = false }
+
+    fun setPosition(v: Int) = send(S.t("c_position", v), Op.SERVO_POSITION_SET, Pb.uint32(1, v.toLong()))
+    fun identify() = send(S.t("c_identify"), Op.IDENTIFY)
+    fun serial() = send(S.t("c_serial"), Op.SERIAL_NUMBER_GET)
+    fun getPreset() = send(S.t("c_preset_q"), Op.SERVO_PRESET_GET)
+    fun getLed() = send(S.t("c_led_q"), Op.GET_LED_BASE)
+    fun footSensor(on: Boolean) = send(S.t(if (on) "c_foot_on" else "c_foot_off"), Op.FOOT_SENSOR, Pb.bool(1, on))
+    fun setLed(r: Int, g: Int, b: Int, mode: Int = 0) = send(
+        S.t("c_led", r, g, b), Op.SET_LED_BASE,
+        Pb.concat(Pb.uint32(1, r.toLong()), Pb.uint32(2, g.toLong()), Pb.uint32(3, b.toLong()), Pb.int32(4, mode))
+    )
+    fun raw(type: Int, payload: ByteArray) = send("RAW 0x" + type.toString(16), type, payload)
+}

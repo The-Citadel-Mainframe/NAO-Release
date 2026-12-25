@@ -5,5 +5,5 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories { google(); mavenCentral() }
 }
-rootProject.name = "NikeAdaptOpen"
-include(":app")
+rootProject.name = "NAO"
+include(":shared", ":app")
