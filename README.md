@@ -22,7 +22,7 @@ App Android gratuita e open source per controllare le Nike Adapt BB 2.0 via Blue
 2. Segui i passi sullo schermo. NAO cerca le scarpe, le collega una alla volta e dice quando premere un pulsante sulla scarpa.
 3. Se una scarpa è ancora accoppiata a un'altra app o a un altro telefono, NAO mostra come resettarla e poi riprova.
 
-Agli avvii successivi NAO si ricollega da sola. Il collegamento manuale resta disponibile nella Home.
+Agli avvii successivi NAO si ricollega da sola. Il collegamento manuale è in Avanzate.
 
 ### Funzioni
 | Funzione | Descrizione |
@@ -36,11 +36,13 @@ Agli avvii successivi NAO si ricollega da sola. Il collegamento manuale resta di
 | Avanzate | Log da inviare o copiare, numero di serie, console comandi |
 
 ### Se il pairing viene rifiutato
-La procedura guidata mostra questi passi quando servono:
-1. Tieni premuti entrambi i pulsanti della scarpa per 5 secondi e rilasciali quando i LED sono rossi.
-2. Tieni premuto un pulsante; quando le luci si accendono premi l'altro 3 volte, fino al verde.
+La scarpa conserva la chiave di un'altra app o di un altro telefono e va resettata. La procedura guidata mostra questi passi quando servono:
+1. Tieni premuti i due pulsanti della scarpa per 5 secondi. Quando la luce è rossa, lasciali.
+2. Tieni premuto un pulsante e non lasciarlo più. La luce diventa bianca.
+3. Continuando a tenerlo premuto, premi l'altro 3 volte, per 1 o 2 secondi ogni volta: rosso, giallo, verde.
+4. Con la luce verde lascia i due pulsanti e aspetta 15 secondi.
 
-Se non basta, premi **Invia log** e mandalo sul server Discord.
+Per accendere una scarpa spenta tieni premuto un pulsante per 2 secondi. Se il reset non basta, premi **Invia log** e manda il file sul server Discord.
 
 ### Privacy
 Nessun account, pubblicità o statistica. Internet serve solo per gli aggiornamenti da GitHub. Chiavi e preset restano sul telefono.
@@ -63,7 +65,7 @@ Free, open-source Android app to control Nike Adapt BB 2.0 shoes over Bluetooth,
 2. Follow the steps on screen. NAO finds the shoes, connects them one at a time and says when to press a button on the shoe.
 3. If a shoe is still paired with another app or phone, NAO shows how to reset it and then tries again.
 
-NAO reconnects by itself on later launches. Manual connection is still available on the home screen.
+NAO reconnects by itself on later launches. Manual connection is under Advanced.
 
 ### Features
 | Feature | Description |
@@ -77,11 +79,13 @@ NAO reconnects by itself on later launches. Manual connection is still available
 | Advanced | Log to send or copy, serial number, command console |
 
 ### If pairing is refused
-The guided connection shows these steps when they are needed:
-1. Hold both buttons on the shoe for 5 seconds and release them when the LEDs are red.
-2. Hold one button; when the lights come on press the other one 3 times, until green.
+The shoe still has the key of another app or phone and must be reset. The guided connection shows these steps when they are needed:
+1. Hold both buttons on the shoe for 5 seconds. When the light is red, release them.
+2. Hold one button and do not release it. The light turns white.
+3. While holding it, press the other one 3 times, 1 or 2 seconds each time: red, yellow, green.
+4. When the light is green, release both buttons and wait 15 seconds.
 
-If that is not enough, tap **Send log** and share it on the Discord server.
+To turn on a shoe that is off, hold one button for 2 seconds. If the reset is not enough, tap **Send log** and share the file on the Discord server.
 
 ### Privacy
 No accounts, ads or analytics. The Internet is used only for updates from GitHub. Keys and presets stay on the phone.

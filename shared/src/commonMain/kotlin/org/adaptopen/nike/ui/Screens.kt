@@ -81,26 +81,8 @@ fun Dashboard(c: Controller, ui: UiState, go: (Screen) -> Unit) = Page {
         }
         Btn(S.t("controls") + " " + S.t("both"), Modifier.fillMaxWidth()) { go(Screen.Controls(BOTH)) }
     }
-    Panel(S.t("manual_title")) {
-        var nikeOnly by remember { mutableStateOf(true) }
-        Btn(S.t("filter_nike") + ": " + if (nikeOnly) S.t("on") else "NO", Modifier.fillMaxWidth()) { nikeOnly = !nikeOnly }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Btn(if (ui.scanning) S.t("stop") else S.t("scan"), Modifier.weight(1f), selected = ui.scanning) {
-                if (ui.scanning) c.stopScan() else c.scan(nikeOnly)
-            }
-            NaoIcon(Icon.SCAN, 30.dp)
-        }
-        T(S.t("scan_help"), size = 15, color = C.Text2)
-        ui.found.forEach { f ->
-            T("${f.name ?: S.t("no_name")}  ${f.address}\n" + S.t("signal_line", f.rssi, f.side?.short ?: "?"), Modifier.padding(top = 8.dp), size = 16)
-            Row(Modifier.fillMaxWidth()) {
-                Side.entries.forEach { side ->
-                    Btn(side.short + if (f.side == side) " *" else "", Modifier.weight(1f)) { c.connect(f.address, side) }
-                }
-            }
-        }
-    }
-    Btn(S.t("log_title"), Modifier.fillMaxWidth()) { go(Screen.Console) }
+    Btn(S.t("share_log"), Modifier.fillMaxWidth()) { c.shareLog() }
+    Btn(S.t("adv_title"), Modifier.fillMaxWidth()) { go(Screen.Console) }
 }
 
 @Composable
@@ -242,6 +224,25 @@ fun Console(c: Controller, ui: UiState, back: () -> Unit) = Page {
         Btn(S.t("read_pos_preset"), Modifier.weight(1f)) { c.each(target) { it.readPosition(); it.getPreset() } }
     }
     Btn(S.t("forget_pairing"), Modifier.fillMaxWidth()) { c.forget(side) }
+    Panel(S.t("manual_title")) {
+        var nikeOnly by remember { mutableStateOf(true) }
+        Btn(S.t("filter_nike") + ": " + if (nikeOnly) S.t("on") else "NO", Modifier.fillMaxWidth()) { nikeOnly = !nikeOnly }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Btn(if (ui.scanning) S.t("stop") else S.t("scan"), Modifier.weight(1f), selected = ui.scanning) {
+                if (ui.scanning) c.stopScan() else c.scan(nikeOnly)
+            }
+            NaoIcon(Icon.SCAN, 30.dp)
+        }
+        T(S.t("scan_help"), size = 15, color = C.Text2)
+        ui.found.forEach { f ->
+            T("${f.name ?: S.t("no_name")}  ${f.address}\n" + S.t("signal_line", f.rssi, f.side?.short ?: "?"), Modifier.padding(top = 8.dp), size = 16)
+            Row(Modifier.fillMaxWidth()) {
+                Side.entries.forEach { side ->
+                    Btn(side.short + if (f.side == side) " *" else "", Modifier.weight(1f)) { c.connect(f.address, side) }
+                }
+            }
+        }
+    }
     Panel(S.t("console_title")) {
         Field(cmd, S.t("console_cmd_hint"), { cmd = it })
         Field(payload, S.t("console_payload_hint"), { payload = it })

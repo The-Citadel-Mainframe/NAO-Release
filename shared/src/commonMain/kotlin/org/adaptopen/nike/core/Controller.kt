@@ -117,7 +117,10 @@ class Controller(
         val started = ble.startScan(nikeOnly, { f ->
             scope.launch {
                 if (!nikeOnly && f.name == null) return@launch
-                if (f.address !in found) dirty = true
+                if (f.address !in found) {
+                    dirty = true
+                    log(S.t("l_found", f.name ?: "?", f.address.takeLast(5), f.side?.tag ?: "?", f.rssi))
+                }
                 found[f.address] = f
             }
         }, { code -> log(S.t("scan_failed", code)) })
@@ -156,7 +159,11 @@ class Controller(
 
     private val guide = Guide(object : GuideHost {
         override val ble get() = this@Controller.ble
-        override fun showGuide(ui: GuideUi?) = _ui.update { it.copy(guide = ui) }
+        override fun showGuide(ui: GuideUi?) {
+            val old = _ui.value.guide
+            if (ui != null && (old?.step != ui.step || old.side != ui.side)) log(S.t("l_guide", ui.step.name, ui.side.tag))
+            _ui.update { it.copy(guide = ui) }
+        }
         override fun ready(side: Side) = sessions[side]?.state == LinkState.AUTHENTICATED
         override suspend fun find(side: Side): String? {
             scan(true)
@@ -180,11 +187,12 @@ class Controller(
             guideJob = scope.launch {
                 guide.run(resetSide)
                 _ui.update { it.copy(guide = null) }
+                log(S.t("l_guide_end"))
             }
         }
     }
 
-    fun guideTap(t: GuideTap) = guide.tap(t)
+    fun guideTap(t: GuideTap) { log(S.t("l_guide_tap", t.name)); guide.tap(t) }
 
     fun stopGuide() {
         scope.launch {
@@ -192,6 +200,7 @@ class Controller(
             guideJob?.cancel()
             stopScan()
             _ui.update { it.copy(guide = null) }
+            log(S.t("l_guide_end"))
             side?.let { sessions[it] }?.takeIf { it.active && it.state != LinkState.AUTHENTICATED }?.close()
         }
     }

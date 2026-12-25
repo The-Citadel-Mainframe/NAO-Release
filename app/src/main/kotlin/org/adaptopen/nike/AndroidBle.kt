@@ -152,8 +152,9 @@ private class GattLink(
                 registerBond()
                 when (device.bondState) {
                     BluetoothDevice.BOND_BONDED -> discover()
-                    BluetoothDevice.BOND_BONDING -> log(S.t("l_bonding_wait", label))
+                    BluetoothDevice.BOND_BONDING -> { listener.onBonding(); log(S.t("l_bonding_wait", label)) }
                     else -> {
+                        listener.onBonding()
                         log(S.t("l_bonding_start", label))
                         log(S.t("l_bond_request", label, device.createBond()))
                     }

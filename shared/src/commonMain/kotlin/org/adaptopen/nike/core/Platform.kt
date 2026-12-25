@@ -8,6 +8,8 @@ interface Storage {
 
 /** Eventi di un collegamento BLE. Possono arrivare da qualunque thread. */
 interface LinkListener {
+    /** Il telefono sta chiedendo all'utente di accoppiare la scarpa. */
+    fun onBonding() {}
     fun onReady()
     fun onNotify(data: ByteArray)
     fun onClosed(failed: Boolean)

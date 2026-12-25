@@ -20,8 +20,8 @@ android {
         applicationId = "org.adaptopen.nike"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "2.0.1"
+        versionCode = 6
+        versionName = "2.0.2"
     }
     signingConfigs {
         if (keys.isNotEmpty()) create("release") {
@@ -47,5 +47,6 @@ android {
 dependencies {
     implementation(project(":shared"))
     implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.core:core:1.13.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 }

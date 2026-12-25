@@ -11,9 +11,11 @@ import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.provider.Settings
+import androidx.core.content.FileProvider
 import org.adaptopen.nike.core.CryptoEngine
 import org.adaptopen.nike.core.Storage
 import org.adaptopen.nike.core.SystemPort
+import java.io.File
 import java.math.BigInteger
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -67,8 +69,17 @@ class AndroidSystem(private val app: Context) : SystemPort {
     }
 
     override fun share(text: String) {
-        val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
-        try { app.startActivity(Intent.createChooser(i, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
+        // come file: le app di messaggi tagliano i testi lunghi
+        try {
+            val f = File(app.cacheDir, "log/nao-log.txt")
+            f.parentFile?.mkdirs()
+            f.writeText(text)
+            val uri = FileProvider.getUriForFile(app, app.packageName + ".files", f)
+            val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            i.clipData = ClipData.newRawUri(null, uri)
+            app.startActivity(Intent.createChooser(i, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Exception) {}
     }
 
     override fun openAppSettings() {

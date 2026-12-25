@@ -4,12 +4,15 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 
 /** Passi del collegamento guidato. */
-enum class GuideStep { PERMISSION, BLUETOOTH, SEARCH, CONNECT, PRESS, RESET_1, RESET_2, SHOE_READY, NOT_FOUND, FAILED, DONE }
+enum class GuideStep {
+    PERMISSION, BLUETOOTH, SEARCH, CONNECT, ACCEPT, PRESS,
+    RESET_HARD, RESET_1, RESET_2, RESET_WAIT, SHOE_READY, NOT_FOUND, FAILED, DONE
+}
 
 enum class GuideTap { NEXT, RESET, SKIP }
 
-/** `again`: il reset e' gia' stato fatto ma la scarpa rifiuta ancora. */
-data class GuideUi(val step: GuideStep, val side: Side, val again: Boolean = false)
+/** `again`: il reset e' gia' stato fatto ma la scarpa rifiuta ancora. `seconds`: conto alla rovescia. */
+data class GuideUi(val step: GuideStep, val side: Side, val again: Boolean = false, val seconds: Int = 0)
 
 /** Cio' che la guida usa del Controller. */
 interface GuideHost {
@@ -25,7 +28,7 @@ interface GuideHost {
 }
 
 /** Porta le due scarpe a PRONTA un passo alla volta, reset compreso. */
-class Guide(private val host: GuideHost) {
+class Guide(private val host: GuideHost, private val resetWait: Int = 15) {
     private val taps = Channel<GuideTap>(Channel.CONFLATED)
 
     fun tap(t: GuideTap) { taps.trySend(t) }
@@ -65,27 +68,36 @@ class Guide(private val host: GuideHost) {
 
     private suspend fun pair(side: Side, resetFirst: Boolean) {
         var reset = resetFirst
-        var resetDone = false
+        var resets = 0 // reset fatti senza successo
         var fails = 0
         while (true) {
             if (reset) {
                 host.forgetNow(side)
-                do { ask(GuideStep.RESET_1, side, resetDone) } while (ask(GuideStep.RESET_2, side) == GuideTap.RESET)
+                if (resets >= 2) ask(GuideStep.RESET_HARD, side)
+                do {
+                    if (ask(GuideStep.RESET_1, side, resets > 0) == GuideTap.SKIP) return
+                } while (ask(GuideStep.RESET_2, side) == GuideTap.RESET)
+                for (s in resetWait downTo 1) { host.showGuide(GuideUi(GuideStep.RESET_WAIT, side, seconds = s)); delay(1000) }
                 reset = false
-                resetDone = true
+                resets++
                 fails = 0
             }
             show(GuideStep.SEARCH, side)
-            val address = host.find(side)
+            val address = host.find(side) ?: host.find(side)
             if (address == null) {
                 if (ask(GuideStep.NOT_FOUND, side) == GuideTap.SKIP) return
                 continue
             }
-            show(GuideStep.CONNECT, side)
+            var shown = GuideStep.CONNECT
+            show(shown, side)
             val s = host.openSession(address, side)
-            var pressShown = false
             while (s.active && s.state != LinkState.AUTHENTICATED) {
-                if (s.pressNow && !pressShown) { pressShown = true; show(GuideStep.PRESS, side); host.buzz(400) }
+                val step = if (s.pressNow) GuideStep.PRESS else if (s.bonding) GuideStep.ACCEPT else GuideStep.CONNECT
+                if (step != shown) {
+                    shown = step
+                    show(step, side)
+                    if (step != GuideStep.CONNECT) host.buzz(400)
+                }
                 delay(100)
             }
             when {
@@ -94,7 +106,7 @@ class Guide(private val host: GuideHost) {
                 ++fails < 3 -> delay(2000)
                 else -> when (ask(GuideStep.FAILED, side)) {
                     GuideTap.NEXT -> fails = 0
-                    GuideTap.RESET -> { reset = true; resetDone = false }
+                    GuideTap.RESET -> { reset = true; resets = 0 }
                     GuideTap.SKIP -> return
                 }
             }

@@ -57,6 +57,9 @@ class ShoeSession(
     /** La scarpa aspetta la pressione di un suo pulsante per confermare il pairing. */
     @Volatile var pressNow = false
         private set
+    /** Android sta aspettando la conferma dell'accoppiamento. */
+    @Volatile var bonding = false
+        private set
     val linked get() = link != null
     val active get() = !closed && state != LinkState.DISCONNECTED && state != LinkState.FAILED
 
@@ -111,7 +114,10 @@ class ShoeSession(
     /** Chiusura chiesta dall'utente: nessuna riconnessione, vale anche a connessione in corso. */
     fun close() = finish(LinkState.DISCONNECTED, false)
 
+    override fun onBonding() { bonding = true }
+
     override fun onReady() {
+        bonding = false
         scope.launch {
             set(LinkState.READY)
             commandMutex.withLock { authenticate() }
