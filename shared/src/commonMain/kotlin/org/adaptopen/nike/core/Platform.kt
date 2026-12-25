@@ -16,7 +16,6 @@ interface LinkListener {
 interface BleLink {
     /** Scrive sulla caratteristica di comando e aspetta la conferma. */
     suspend fun write(data: ByteArray): Boolean
-    fun removeBond(): Boolean
     fun close()
 }
 
@@ -29,6 +28,8 @@ interface BlePort {
     /** Restituisce false se la scansione non parte. */
     fun startScan(nikeOnly: Boolean, onFound: (Found) -> Unit, onFail: (Int) -> Unit): Boolean
     fun stopScan()
+    /** Rimuove l'accoppiamento di sistema, anche a scarpa scollegata. True se non resta accoppiata. */
+    fun removeBond(address: String): Boolean
     fun connect(address: String, label: String, listener: LinkListener, log: (String) -> Unit): BleLink?
 }
 

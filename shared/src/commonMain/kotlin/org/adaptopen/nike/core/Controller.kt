@@ -27,7 +27,8 @@ data class ShoeUi(
     val state: LinkState? = null,
     val position: Int? = null,
     val battery: BatteryInfo? = null,
-    val fill: Float = 0f
+    val fill: Float = 0f,
+    val refused: Boolean = false
 )
 
 data class UiState(
@@ -134,7 +135,12 @@ class Controller(
 
     fun connect(address: String, side: Side) {
         stopScan()
-        scope.launch { retries[side] = 0; open(address, side) }
+        scope.launch {
+            val cur = sessions[side]
+            if (cur?.address == address && cur.active) { log(S.t("l_already", cur.label)); return@launch }
+            retries[side] = 0
+            open(address, side)
+        }
     }
 
     /** Riconnette le ultime scarpe usate. */
@@ -150,16 +156,19 @@ class Controller(
     }
 
     private fun open(address: String, side: Side) {
-        sessions[side]?.close()
         val other = Side.entries.first { it != side }
+        val busy = sessions.values.any { it.address == address && it.linked }
+        sessions[side]?.close()
         if (sessions[other]?.address == address) {
             sessions[other]?.close(); sessions = sessions - other; storage.put("last_${other.name}", null)
         }
-        val s = ShoeSession(address, side.tag + " " + address.takeLast(5), crypto, storage, dispatcher, ::log,
-            { publish() }, { lost -> scope.launch { retry(side, lost) } })
+        val s = ShoeSession(address, label(side, address), crypto, storage, dispatcher, ::log,
+            { publish() }, { lost -> if (lost.canRetry) scope.launch { retry(side, lost) } })
         sessions = sessions + (side to s)
-        s.start(ble)
+        s.start(ble, if (busy) 1000 else 0)
     }
+
+    private fun label(side: Side, address: String) = side.tag + " " + address.takeLast(5)
 
     private suspend fun retry(side: Side, lost: ShoeSession) {
         val n = (retries[side] ?: 0) + 1
@@ -180,7 +189,20 @@ class Controller(
         }
     }
 
-    fun forget(side: Side) { sessions[side]?.forgetKey() }
+    /** Cancella chiave e accoppiamento Android, anche a scarpa scollegata. Ferma le riconnessioni. */
+    fun forget(side: Side) {
+        scope.launch {
+            val address = sessions[side]?.address ?: storage.get("last_${side.name}")
+            if (address == null) { log(S.t("no_shoe")); return@launch }
+            sessions[side]?.close()
+            sessions = sessions - side
+            storage.put("last_${side.name}", null)
+            storage.put("key_$address", null)
+            log(S.t("l_key_forgotten", label(side, address)))
+            log(S.t(if (ble.removeBond(address)) "l_removebond_ok" else "l_removebond_fail", label(side, address)))
+            publish()
+        }
+    }
 
     private fun publish() {
         scope.launch {
@@ -195,7 +217,8 @@ class Controller(
                         log(S.t("low_bat_now", s.label, b.percent)); buzz(400)
                     } else if (b.percent > _ui.value.lowBattery) warned.remove(side)
                 }
-                ShoeUi(s.state, s.position, s.battery, fill(side, s.position))
+                ShoeUi(s.state, s.position, s.battery, fill(side, s.position),
+                    s.refused && s.state == LinkState.FAILED)
             }
             _ui.update { it.copy(shoes = shoes) }
         }

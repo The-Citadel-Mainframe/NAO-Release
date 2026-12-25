@@ -15,7 +15,7 @@ App Android gratuita e open source per controllare le Nike Adapt BB 2.0 via Blue
 ### Installazione
 1. Dal telefono, apri [l'ultima release](https://github.com/The-Citadel-Mainframe/NAO-Release/releases/latest) e scarica il file `.apk`.
 2. Apri il file e, se richiesto, consenti l'installazione da questa origine.
-3. Se hai la versione 1.5, disinstallala prima: la firma è diversa. Preset e pairing vanno rifatti.
+3. Se hai la versione 1.5, disinstallala prima: la firma è diversa. Preset e pairing vanno rifatti; se la scarpa rifiuta, segui [questa procedura](#se-il-pairing-viene-rifiutato).
 
 ### Primo collegamento
 1. In **Trova e collega** premi **Cerca scarpe** e concedi i permessi Bluetooth.
@@ -55,7 +55,7 @@ Free, open-source Android app to control Nike Adapt BB 2.0 shoes over Bluetooth,
 ### Installation
 1. On your phone, open the [latest release](https://github.com/The-Citadel-Mainframe/NAO-Release/releases/latest) and download the `.apk` file.
 2. Open the file and, if asked, allow installation from this source.
-3. If you have version 1.5, uninstall it first: the signature is different. Presets and pairing must be set up again.
+3. If you have version 1.5, uninstall it first: the signature is different. Presets and pairing must be set up again; if the shoe refuses, follow [this procedure](#if-pairing-is-refused).
 
 ### First connection
 1. Under **Find and connect** tap **Scan** and grant the Bluetooth permissions.

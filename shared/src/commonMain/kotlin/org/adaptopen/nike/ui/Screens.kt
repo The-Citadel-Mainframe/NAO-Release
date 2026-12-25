@@ -64,6 +64,12 @@ fun Dashboard(c: Controller, ui: UiState, go: (Screen) -> Unit) = Page {
             }
         }
     }
+    Side.entries.filter { ui.shoe(it).refused }.forEach { side ->
+        Panel(side.short + " - " + S.t("refused_title")) {
+            T(S.t("refused_help"), size = 16, color = C.Text2)
+            Btn(S.t("forget_pairing"), Modifier.fillMaxWidth()) { c.forget(side) }
+        }
+    }
     Panel(S.t("both")) {
         Row(Modifier.fillMaxWidth()) {
             for (slot in 0..2) Btn("P${slot + 1}", Modifier.weight(1f)) { c.applyPreset(BOTH, slot) }

@@ -48,6 +48,15 @@ class ShoeSession(
         private set
     @Volatile private var closed = false
 
+    /** La scarpa non accetta questo telefono: serve il reset, riprovare non basta. */
+    @Volatile var refused = false
+        private set
+    /** Falso durante il pairing o dopo un rifiuto: riconnettersi disturberebbe il reset della scarpa. */
+    @Volatile var canRetry = true
+        private set
+    val linked get() = link != null
+    val active get() = !closed && state != LinkState.DISCONNECTED && state != LinkState.FAILED
+
     private var sendSeq = 0
     private var windowBase = 0
     private val windowMoved = Channel<Unit>(Channel.CONFLATED)
@@ -65,13 +74,15 @@ class ShoeSession(
         scope.launch { for (d in incoming) process(d) }
     }
 
-    fun start(port: BlePort) {
+    /** `waitMs`: attesa se la scarpa e' stata appena scollegata, per non riusare il vecchio canale. */
+    fun start(port: BlePort, waitMs: Long = 0) {
         set(LinkState.CONNECTING)
         log(S.t("l_connecting", label))
-        link = port.connect(address, label, this, log)
-        if (link == null) { finish(LinkState.FAILED, true); return }
-        // il pairing Android richiede la conferma dell'utente: margine ampio
         timeoutJob = scope.launch {
+            delay(waitMs)
+            link = port.connect(address, label, this@ShoeSession, log)
+            if (link == null) { finish(LinkState.FAILED, true); return@launch }
+            // il pairing Android richiede la conferma dell'utente: margine ampio
             delay(45_000)
             if (state == LinkState.CONNECTING) { log(S.t("l_conn_timeout", label)); finish(LinkState.FAILED, true) }
         }
@@ -97,13 +108,6 @@ class ShoeSession(
     /** Chiusura chiesta dall'utente: nessuna riconnessione, vale anche a connessione in corso. */
     fun close() = finish(LinkState.DISCONNECTED, false)
 
-    fun forgetKey() {
-        storage.put("key_$address", null)
-        log(S.t("l_key_forgotten", label))
-        val ok = link?.removeBond() == true
-        log(S.t(if (ok) "l_removebond_ok" else "l_removebond_fail", label))
-    }
-
     override fun onReady() {
         scope.launch {
             set(LinkState.READY)
@@ -114,7 +118,7 @@ class ShoeSession(
     override fun onNotify(data: ByteArray) { incoming.trySend(data) }
 
     override fun onClosed(failed: Boolean) {
-        scope.launch { finish(if (failed) LinkState.FAILED else LinkState.DISCONNECTED, true) }
+        scope.launch { finish(if (failed || refused) LinkState.FAILED else LinkState.DISCONNECTED, true) }
     }
 
     // ---------------------------------------------------------------- trasporto
@@ -164,7 +168,7 @@ class ShoeSession(
     private fun dispatch(f: Frame) {
         if (f.action == Action.EVENT) {
             when (f.type) {
-                Op.EXCHANGE_PUBLIC_KEY -> log(S.t("l_press_button", label))
+                Op.EXCHANGE_PUBLIC_KEY -> { refused = false; log(S.t("l_press_button", label)) }
                 0x05 -> {
                     position = (Pb.firstInt(f.payload, 2) ?: 0L).toInt()
                     onChange()
@@ -176,7 +180,7 @@ class ShoeSession(
         // 0x6F "di attesa" inviato durante START_AUTH_KEY_GENERATION: va ignorato
         if (f.type == Op.EXCHANGE_PUBLIC_KEY && Op.START_AUTH_KEY_GENERATION in pending &&
             Op.EXCHANGE_PUBLIC_KEY !in pending) {
-            if (!sawNakWait) { sawNakWait = true; log(S.t("l_nak_wait", label)) }
+            if (!sawNakWait) { sawNakWait = true; refused = true; log(S.t("l_nak_wait", label)) }
             return
         }
         pending[f.type]?.complete(f)
@@ -198,9 +202,11 @@ class ShoeSession(
 
     private suspend fun pair(): ByteArray {
         sawNakWait = false
+        canRetry = false
         log(S.t("l_pairing_start", label))
         val r1 = request(Op.START_AUTH_KEY_GENERATION, timeoutMs = 30_000)
-        if (r1.action == Action.NAK) error(S.t("ex_pair_refused"))
+        refused = r1.action == Action.NAK
+        if (refused) error(S.t("ex_pair_refused"))
         val idx = (Pb.firstInt(r1.payload, 1) ?: 0L).toInt()
         if (idx !in 0..3) error(S.t("ex_dh_index", idx))
         log(S.t("l_dh_group", label, idx))
@@ -228,6 +234,8 @@ class ShoeSession(
                 log(S.t("l_auth_stored", label))
                 if (doAuth(unhex(stored))) { authenticated("l_authenticated"); return }
                 log(S.t("l_stored_rejected", label))
+                refused = true
+                canRetry = false
                 set(LinkState.FAILED); return
             }
             for (attempt in 1..2) {
@@ -248,6 +256,8 @@ class ShoeSession(
     }
 
     private fun authenticated(msg: String) {
+        refused = false
+        canRetry = true
         set(LinkState.AUTHENTICATED)
         log(S.t(msg, label))
         refresh()

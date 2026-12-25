@@ -71,6 +71,11 @@ class AndroidBle(private val app: Context) : BlePort {
         scanCb = null
     }
 
+    override fun removeBond(address: String): Boolean = try {
+        val d = adapter.getRemoteDevice(address)
+        d.bondState == BluetoothDevice.BOND_NONE || d.javaClass.getMethod("removeBond").invoke(d) as? Boolean == true
+    } catch (_: Exception) { false }
+
     override fun connect(address: String, label: String, listener: LinkListener, log: (String) -> Unit): BleLink? = try {
         GattLink(app, adapter.getRemoteDevice(address), label, listener, log).also { it.open() }
     } catch (e: Exception) {
@@ -210,10 +215,6 @@ private class GattLink(
         }
         ok && withTimeoutOrNull(2000) { done.await() } != null
     }
-
-    override fun removeBond(): Boolean = try {
-        device.javaClass.getMethod("removeBond").invoke(device) as? Boolean == true
-    } catch (e: Exception) { false }
 
     override fun close() {
         if (closed) return
