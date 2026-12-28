@@ -69,6 +69,7 @@ class ShoeSession(
     private var windowBase = 0
     private val windowMoved = Channel<Unit>(Channel.CONFLATED)
     private var recvCount = 0
+    private var resends = 0
     private var ackBase = 0
     private val gather = ArrayList<ByteArray>()
     private val incoming = Channel<ByteArray>(Channel.UNLIMITED)
@@ -104,6 +105,7 @@ class ShoeSession(
     private fun finish(end: LinkState, lost: Boolean) {
         if (closed) return
         closed = true
+        if (lost && state == LinkState.AUTHENTICATED) log(S.t("l_link_stats", label, recvCount, ackBase, sendSeq, windowBase))
         pending.values.forEach { it.completeExceptionally(IllegalStateException(S.t("ex_disconnected"))) }
         pending.clear()
         link?.close()
@@ -134,16 +136,19 @@ class ShoeSession(
 
     // ---------------------------------------------------------------- trasporto
 
-    private suspend fun sendFrame(f: Frame) {
-        val frags = Transport.fragment(f.encode(), sendSeq)
-        sendSeq = (sendSeq + frags.size) % 64
-        for (frag in frags) {
+    /**
+     * Non si interrompe a meta' e il contatore avanza solo per cio' che e' stato scritto:
+     * un numero saltato fa rifiutare alla scarpa tutti i messaggi successivi.
+     */
+    private suspend fun sendFrame(f: Frame) = withContext(NonCancellable) {
+        for (frag in Transport.fragment(f.encode(), sendSeq)) {
             val l = link ?: error(S.t("ex_disconnected"))
             if (!l.write(frag)) error(S.t("ex_write_failed"))
-            val seq = frag[0].toInt() and 0x3F
+            sendSeq = (sendSeq + 1) % 64
             val last = (frag[0].toInt() and 0x80) != 0
-            if (!last && Transport.dist(windowBase, seq) >= 4) {
-                withTimeoutOrNull(1500) { while (Transport.dist(windowBase, seq) >= 4) windowMoved.receive() }
+            // la conferma puo' arrivare prima della fine della scrittura: in quel caso la distanza e' 0
+            if (!last && Transport.dist(windowBase, sendSeq) > 4) {
+                withTimeoutOrNull(1500) { while (Transport.dist(windowBase, sendSeq) > 4) windowMoved.receive() }
             }
         }
     }
@@ -156,7 +161,11 @@ class ShoeSession(
             val s = h and 0x3F
             val kind = if (data.size >= 2) data[1].toInt() else 0
             if (kind == 0) { windowBase = (s + 1) % 64; windowMoved.trySend(Unit) }
-            else log(S.t("l_resend", label, hex(data)))
+            else {
+                log(S.t("l_resend", label, hex(data)))
+                // contatori disallineati: solo una nuova connessione li azzera
+                if (++resends >= 2) finish(LinkState.DISCONNECTED, true)
+            }
             return
         }
         val seq = h and 0x3F
@@ -353,7 +362,11 @@ class ShoeSession(
                     log(S.t("l_move_stopped", label, e.message ?: ""))
                 } finally {
                     moving = false
-                    log(S.t("l_moved", label, S.t(if (direction == DIR_TIGHTEN) "tighten" else "loosen"), from, position))
+                    // la posizione finale arriva poco dopo l'ultimo comando
+                    scope.launch {
+                        delay(500)
+                        log(S.t("l_moved", label, S.t(if (direction == DIR_TIGHTEN) "tighten" else "loosen"), from, position))
+                    }
                 }
             }
         }
@@ -402,9 +415,8 @@ class ShoeSession(
     suspend fun logLightInfo() = commandMutex.withLock {
         for ((name, type, payload) in listOf(
             Triple("LED base", Op.GET_LED_BASE, ByteArray(0)), Triple("LED intensity", Op.GET_LED_INTENSITY, ByteArray(0)),
-            Triple("LED color 4", Op.GET_COLOR, Pb.uint32(1, 4)), Triple("BLE fw", Op.GET_BLE_FW, ByteArray(0)),
-            Triple("MCU fw", Op.GET_MCU_FW, ByteArray(0))
-        )) {
+            Triple("BLE fw", Op.GET_BLE_FW, ByteArray(0)), Triple("MCU fw", Op.GET_MCU_FW, ByteArray(0))
+        ) + (0..7).map { Triple("LED color $it", Op.GET_COLOR, Pb.uint32(1, it.toLong())) }) {
             if (state != LinkState.AUTHENTICATED) return@withLock
             try {
                 val r = request(type, payload, 2000)

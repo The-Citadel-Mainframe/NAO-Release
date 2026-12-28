@@ -56,44 +56,82 @@ data class LightUi(val mode: LightMode, val color: Rgb, val speed: Int, val side
     }
 }
 
-enum class LightTestStep { WATCH, ASK, WORKS, FAILS }
+enum class LightTestStep { READ, BUTTONS, WAIT, WATCH, ASK, WORKS, FAILS, NO_LED, LOST }
 
-/** `attempt` parte da 1. */
-data class LightTestUi(val step: LightTestStep, val side: Side, val attempt: Int)
+/** `attempt` parte da 1; 0 fuori dalle prove dei comandi. */
+data class LightTestUi(val step: LightTestStep, val side: Side, val attempt: Int = 0)
 
 enum class LightAnswer { YES, NO, REPEAT }
 
-/** Trova il comando che accende la luce di una scarpa chiedendo all'utente cosa vede. */
-class LightTest(private val show: (LightTestUi) -> Unit) {
+/**
+ * Trova il comando che accende la luce di una scarpa chiedendo all'utente cosa vede.
+ * `session` da' la sessione attuale del lato, solo se autenticata: dopo una riconnessione cambia.
+ */
+class LightTest(private val session: (Side) -> ShoeSession?, private val show: (LightTestUi) -> Unit) {
     private val answers = Channel<LightAnswer>(Channel.CONFLATED)
 
     fun answer(a: LightAnswer) { answers.trySend(a) }
 
-    private suspend fun ask(ui: LightTestUi): LightAnswer {
-        show(ui)
+    private suspend fun ask(step: LightTestStep, side: Side, attempt: Int = 0): LightAnswer {
+        show(LightTestUi(step, side, attempt))
         delay(600) // un doppio tocco non deve rispondere anche alla domanda dopo
         answers.tryReceive()
         return answers.receive()
     }
 
-    suspend fun run(side: Side, shoe: ShoeSession) {
-        shoe.logLightInfo()
-        LightMethod.entries.forEachIndexed { i, method ->
-            do {
-                show(LightTestUi(LightTestStep.WATCH, side, i + 1))
-                shoe.light(Rgb.OFF, method)
-                delay(2000)
-                shoe.light(TEST_COLOR, method, logged = true)
-                delay(1500)
-                val a = ask(LightTestUi(LightTestStep.ASK, side, i + 1))
-                if (a == LightAnswer.YES) {
-                    shoe.lightMethod = method
-                    ask(LightTestUi(LightTestStep.WORKS, side, i + 1))
-                    return
-                }
-            } while (a == LightAnswer.REPEAT)
+    private suspend fun connected(side: Side): ShoeSession? {
+        repeat(60) {
+            session(side)?.let { return it }
+            show(LightTestUi(LightTestStep.WAIT, side))
+            delay(500)
         }
-        ask(LightTestUi(LightTestStep.FAILS, side, LightMethod.entries.size))
+        return null
+    }
+
+    /** Vero solo se la scarpa ha confermato i comandi: altrimenti la domanda non avrebbe senso. */
+    private suspend fun turnOn(side: Side, method: LightMethod, attempt: Int): Boolean {
+        repeat(3) {
+            val s = connected(side) ?: return false
+            show(LightTestUi(LightTestStep.WATCH, side, attempt))
+            if (s.light(Rgb.OFF, method)) {
+                delay(2000)
+                if (s.light(TEST_COLOR, method, logged = true)) { delay(1500); return true }
+            }
+            delay(1000)
+        }
+        return false
+    }
+
+    suspend fun run(sides: Set<Side>) {
+        // i dati di entrambe servono a confrontarle nel log
+        for (side in Side.entries) session(side)?.let { show(LightTestUi(LightTestStep.READ, side)); it.logLightInfo() }
+        for (side in sides) test(side)
+    }
+
+    private suspend fun test(side: Side) {
+        // senza app: se nemmeno i pulsanti accendono la luce, il LED non funziona
+        while (true) when (ask(LightTestStep.BUTTONS, side)) {
+            LightAnswer.YES -> break
+            LightAnswer.NO -> if (ask(LightTestStep.NO_LED, side) == LightAnswer.YES) return else break
+            LightAnswer.REPEAT -> {}
+        }
+        LightMethod.entries.forEachIndexed { i, method ->
+            while (true) {
+                if (!turnOn(side, method, i + 1)) {
+                    if (ask(LightTestStep.LOST, side) == LightAnswer.YES) continue else return
+                }
+                when (ask(LightTestStep.ASK, side, i + 1)) {
+                    LightAnswer.YES -> {
+                        session(side)?.lightMethod = method
+                        ask(LightTestStep.WORKS, side)
+                        return
+                    }
+                    LightAnswer.NO -> break
+                    LightAnswer.REPEAT -> {}
+                }
+            }
+        }
+        ask(LightTestStep.FAILS, side)
     }
 
     private companion object { val TEST_COLOR = Rgb(0, 0, 255) }

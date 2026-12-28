@@ -451,15 +451,19 @@ class Controller(
         scope.launch { if (_ui.value.light != null) endLight() else ready(sides).forEach { (_, s) -> s.light(Rgb.OFF, logged = true) } }
     }
 
-    private val tester = LightTest { t -> _ui.update { it.copy(lightTest = t) } }
+    private val tester = LightTest({ sessions[it]?.takeIf { s -> s.state == LinkState.AUTHENTICATED } }) { t ->
+        _ui.update { it.copy(lightTest = t) }
+    }
 
     /** Prova guidata: trova il comando che accende la luce di ogni scarpa. */
     fun startLightTest(sides: Set<Side>) {
         scope.launch {
-            if (_ui.value.light != null) endLight()
-            lightTestJob?.cancel()
+            if (lightTestJob?.isActive == true) return@launch // doppio tocco
+            val on = ready(sides).map { it.first }.toSet()
+            if (on.isEmpty()) return@launch
             lightTestJob = scope.launch {
-                ready(sides).forEach { (side, s) -> tester.run(side, s) }
+                if (_ui.value.light != null) endLight()
+                tester.run(on)
                 _ui.update { it.copy(lightTest = null) }
             }
         }

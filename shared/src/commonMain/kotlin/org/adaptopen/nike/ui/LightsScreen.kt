@@ -50,10 +50,15 @@ fun LightsPanel(c: Controller, ui: UiState, sides: Set<Side>) = Panel(S.t("light
 @Composable
 fun LightTestScreen(c: Controller, t: LightTestUi) = Page {
     Header(S.t("light_test_title")) { c.stopLightTest() }
-    T(S.t("lt_" + t.step.name.lowercase(), t.side.short), Modifier.padding(vertical = 16.dp), size = 28)
-    T(S.t("lt_attempt", t.attempt, LightMethod.entries.size), color = C.Text2)
+    T(S.t("lt_" + t.step.name.lowercase(), t.side.short), Modifier.padding(vertical = 16.dp),
+        size = if (t.step == LightTestStep.BUTTONS || t.step == LightTestStep.NO_LED) 22 else 28)
+    if (t.attempt > 0) T(S.t("lt_attempt", t.attempt, LightMethod.entries.size), color = C.Text2)
     when (t.step) {
-        LightTestStep.WATCH -> {}
+        LightTestStep.READ, LightTestStep.WAIT, LightTestStep.WATCH -> {}
+        LightTestStep.BUTTONS -> {
+            Answer(c, "yes", LightAnswer.YES)
+            Answer(c, "no", LightAnswer.NO)
+        }
         LightTestStep.ASK -> {
             Answer(c, "yes", LightAnswer.YES)
             Answer(c, "no", LightAnswer.NO)
@@ -61,8 +66,17 @@ fun LightTestScreen(c: Controller, t: LightTestUi) = Page {
         }
         LightTestStep.WORKS -> Answer(c, "g_continue", LightAnswer.YES)
         LightTestStep.FAILS -> {
-            Btn(S.t("share_log"), Modifier.fillMaxWidth(), selected = true) { c.shareLog() }
+            Btn(S.t("share_log"), Modifier.fillMaxWidth()) { c.shareLog() }
             Answer(c, "g_continue", LightAnswer.YES)
+        }
+        LightTestStep.NO_LED -> {
+            Answer(c, "g_close", LightAnswer.YES)
+            Answer(c, "lt_anyway", LightAnswer.NO)
+            Btn(S.t("share_log"), Modifier.fillMaxWidth()) { c.shareLog() }
+        }
+        LightTestStep.LOST -> {
+            Answer(c, "g_retry", LightAnswer.YES)
+            Answer(c, "g_close", LightAnswer.NO)
         }
     }
 }
