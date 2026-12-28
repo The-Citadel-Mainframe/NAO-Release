@@ -1,6 +1,7 @@
 package org.adaptopen.nike.core
 
 import kotlin.concurrent.Volatile
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -283,6 +284,7 @@ class ShoeSession(
         canRetry = true
         set(LinkState.AUTHENTICATED)
         log(S.t(msg, label))
+        readFirmware()
         refresh()
     }
 
@@ -384,26 +386,81 @@ class ShoeSession(
 
     // ---------------------------------------------------------------- luci
 
-    /** Comando che accende la luce di questa scarpa, trovato dalla prova luci. */
+    /** Versione del firmware, per esempio "1.4.1". Le due scarpe possono averne una diversa. */
+    val firmware: String? get() = storage.get("fw_$address")
+
+    private fun readFirmware() {
+        scope.launch {
+            commandMutex.withLock {
+                try {
+                    val r = request(Op.GET_BLE_FW, timeoutMs = 2000)
+                    if (r.action != Action.ACK) return@withLock
+                    val v = (1..3).joinToString(".") { (Pb.firstInt(r.payload, it) ?: 0L).toString() }
+                    storage.put("fw_$address", v)
+                    log(S.t("l_firmware", label, v))
+                } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                    log(S.t("l_cmd_error", label, "BLE fw", e.message ?: ""))
+                }
+            }
+        }
+    }
+
+    /** Comando che accende la luce di questa scarpa: quello trovato dalla prova luci, altrimenti secondo il firmware. */
     var lightMethod: LightMethod
-        get() = LightMethod.entries.firstOrNull { it.name == storage.get("light_$address") } ?: LightMethod.BASE
+        get() = LightMethod.entries.firstOrNull { it.name == storage.get("light_$address") }
+            ?: if (firmware?.startsWith("1.") == true) LightMethod.COLOR else LightMethod.BASE
         set(m) { storage.put("light_$address", m.name); log(S.t("l_light_method", label, m.name)) }
 
+    /** Vero se la luce resta accesa da sola, senza ripetere il comando. */
+    var lightHold: Boolean
+        get() = storage.get("hold_$address") == "1"
+        set(v) { storage.put("hold_$address", if (v) "1" else null); log(S.t("l_light_hold", label, v)) }
+
+    // ultimo colore salvato nella scarpa in questa connessione, e quando
+    private var slotColor: Rgb? = null
+    private var slotAt = TimeSource.Monotonic.markNow()
+
     /**
-     * Imposta il colore e aspetta la risposta. Non si interrompe a meta': un messaggio
-     * lasciato a meta' bloccherebbe quelli dopo.
+     * Imposta il colore e aspetta le risposte. Non si interrompe a meta': un messaggio
+     * lasciato a meta' bloccherebbe quelli dopo. Vero se la scarpa ha confermato almeno un comando.
      */
-    suspend fun light(c: Rgb, method: LightMethod = lightMethod, logged: Boolean = false): Boolean =
+    suspend fun light(c: Rgb, method: LightMethod = lightMethod, logged: Boolean = false): Boolean {
+        val ok = sendLight(c, method, method.frames(c), logged)
+        if (ok && method.slot) { slotColor = c; slotAt = TimeSource.Monotonic.markNow() }
+        return ok
+    }
+
+    /** Un passo di un effetto. I colori salvati nella scarpa si riscrivono al massimo ogni 10 secondi. */
+    suspend fun lightStep(c: Rgb, first: Boolean) {
+        val m = lightMethod
+        val saved = slotColor
+        when {
+            !m.slot || first -> light(c, m, logged = first)
+            c.off -> {}
+            saved == null || (c != saved && slotAt.elapsedNow().inWholeSeconds >= 10) -> light(c, m)
+            !lightHold -> sendLight(saved, m, m.show(saved), false)
+        }
+    }
+
+    private suspend fun sendLight(c: Rgb, method: LightMethod, frames: List<Frame>, logged: Boolean): Boolean =
         withContext(NonCancellable) {
             commandMutex.withLock {
                 if (state != LinkState.AUTHENTICATED) return@withLock false
                 try {
-                    val replies = method.frames(c).map { f ->
-                        val r = request(f.type, f.payload, 2000, f.action)
-                        f.type.toString(16).uppercase() + ":" + listOf("REQ", "ACK", "NAK", "EVT")[r.action]
+                    var ok = false
+                    val replies = frames.map { f ->
+                        // un comando ignorato dalla scarpa non deve fermare gli altri
+                        val r = try {
+                            request(f.type, f.payload, if (f.action == Action.EVENT) 700 else 2000, f.action).action
+                        } catch (e: Exception) {
+                            if (state != LinkState.AUTHENTICATED) throw e
+                            null
+                        }
+                        if (r == Action.ACK) ok = true
+                        f.type.toString(16).uppercase() + ":" + (r?.let { listOf("REQ", "ACK", "NAK", "EVT")[it] } ?: "-")
                     }
-                    if (logged) log(S.t("l_light", label, c, method.name, replies.joinToString(" ")))
-                    true
+                    if (logged || !ok) log(S.t("l_light", label, c, method.name, replies.joinToString(" ")))
+                    ok
                 } catch (e: Exception) {
                     log(S.t("l_cmd_error", label, "LED $c", e.message ?: ""))
                     false
@@ -412,11 +469,13 @@ class ShoeSession(
         }
 
     /** Sola lettura: stato delle luci e versioni, per confrontare le due scarpe nel log. */
-    suspend fun logLightInfo() = commandMutex.withLock {
-        for ((name, type, payload) in listOf(
-            Triple("LED base", Op.GET_LED_BASE, ByteArray(0)), Triple("LED intensity", Op.GET_LED_INTENSITY, ByteArray(0)),
+    suspend fun logLightInfo(short: Boolean = false) = commandMutex.withLock {
+        val color = { i: Int -> Triple("LED color $i", Op.GET_COLOR, Pb.uint32(1, i.toLong())) }
+        val base = Triple("LED base", Op.GET_LED_BASE, ByteArray(0))
+        for ((name, type, payload) in if (short) listOf(base, color(4)) else listOf(
+            base, Triple("LED intensity", Op.GET_LED_INTENSITY, ByteArray(0)),
             Triple("BLE fw", Op.GET_BLE_FW, ByteArray(0)), Triple("MCU fw", Op.GET_MCU_FW, ByteArray(0))
-        ) + (0..7).map { Triple("LED color $it", Op.GET_COLOR, Pb.uint32(1, it.toLong())) }) {
+        ) + (0..7).map(color)) {
             if (state != LinkState.AUTHENTICATED) return@withLock
             try {
                 val r = request(type, payload, 2000)

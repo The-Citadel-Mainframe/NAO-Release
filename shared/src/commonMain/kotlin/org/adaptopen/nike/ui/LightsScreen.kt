@@ -42,6 +42,7 @@ fun LightsPanel(c: Controller, ui: UiState, sides: Set<Side>) = Panel(S.t("light
         }
     }
     Btn(S.t("light_off"), Modifier.fillMaxWidth()) { c.lightsOff(sides) }
+    if (mode != LightMode.FIXED && c.slowLights(sides)) T(S.t("light_slow"), size = 15, color = C.Text2)
     T(S.t("light_hint", ui.lowBattery), size = 15, color = C.Text2)
     Btn(S.t("light_test"), Modifier.fillMaxWidth()) { c.startLightTest(sides) }
 }
@@ -50,29 +51,23 @@ fun LightsPanel(c: Controller, ui: UiState, sides: Set<Side>) = Panel(S.t("light
 @Composable
 fun LightTestScreen(c: Controller, t: LightTestUi) = Page {
     Header(S.t("light_test_title")) { c.stopLightTest() }
-    T(S.t("lt_" + t.step.name.lowercase(), t.side.short), Modifier.padding(vertical = 16.dp),
-        size = if (t.step == LightTestStep.BUTTONS || t.step == LightTestStep.NO_LED) 22 else 28)
-    if (t.attempt > 0) T(S.t("lt_attempt", t.attempt, LightMethod.entries.size), color = C.Text2)
+    T(S.t("lt_" + t.step.name.lowercase(), t.side.short), Modifier.padding(vertical = 16.dp), size = 28)
+    if (t.attempt > 0) T(S.t("lt_attempt", t.attempt, LightMethod.TEST_ORDER.size), color = C.Text2)
     when (t.step) {
-        LightTestStep.READ, LightTestStep.WAIT, LightTestStep.WATCH -> {}
-        LightTestStep.BUTTONS -> {
-            Answer(c, "yes", LightAnswer.YES)
-            Answer(c, "no", LightAnswer.NO)
-        }
+        LightTestStep.READ, LightTestStep.WAIT, LightTestStep.WATCH, LightTestStep.HOLD -> {}
         LightTestStep.ASK -> {
             Answer(c, "yes", LightAnswer.YES)
             Answer(c, "no", LightAnswer.NO)
             Answer(c, "lt_repeat", LightAnswer.REPEAT)
         }
+        LightTestStep.ASK_HOLD -> {
+            Answer(c, "yes", LightAnswer.YES)
+            Answer(c, "no", LightAnswer.NO)
+        }
         LightTestStep.WORKS -> Answer(c, "g_continue", LightAnswer.YES)
         LightTestStep.FAILS -> {
             Btn(S.t("share_log"), Modifier.fillMaxWidth()) { c.shareLog() }
             Answer(c, "g_continue", LightAnswer.YES)
-        }
-        LightTestStep.NO_LED -> {
-            Answer(c, "g_close", LightAnswer.YES)
-            Answer(c, "lt_anyway", LightAnswer.NO)
-            Btn(S.t("share_log"), Modifier.fillMaxWidth()) { c.shareLog() }
         }
         LightTestStep.LOST -> {
             Answer(c, "g_retry", LightAnswer.YES)

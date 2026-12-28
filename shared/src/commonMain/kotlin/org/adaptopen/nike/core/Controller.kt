@@ -429,7 +429,7 @@ class Controller(
             // scarpe scollegate: si aspetta la riconnessione per un minuto
             missing = if (on.isEmpty()) missing + hold else 0
             if (missing > 60_000) { scope.launch { endLight() }; return }
-            coroutineScope { on.forEach { s -> launch { s.light(color, logged = n == 0) } } }
+            coroutineScope { on.forEach { s -> launch { s.lightStep(color, first = n == 0) } } }
             sinceBattery += hold
             if (sinceBattery >= 60_000) { sinceBattery = 0; on.forEach { it.readBattery() } }
             delay(hold)
@@ -450,6 +450,9 @@ class Controller(
     fun lightsOff(sides: Set<Side> = BOTH) {
         scope.launch { if (_ui.value.light != null) endLight() else ready(sides).forEach { (_, s) -> s.light(Rgb.OFF, logged = true) } }
     }
+
+    /** Vero se una delle scarpe salva il colore in memoria: gli effetti sono piu' lenti. */
+    fun slowLights(sides: Set<Side>) = sides.any { sessions[it]?.lightMethod?.slot == true }
 
     private val tester = LightTest({ sessions[it]?.takeIf { s -> s.state == LinkState.AUTHENTICATED } }) { t ->
         _ui.update { it.copy(lightTest = t) }

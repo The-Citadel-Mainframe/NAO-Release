@@ -17,27 +17,35 @@ val LIGHT_COLORS = listOf(
 )
 
 /**
- * Modi di accendere la luce. Non tutte le scarpe rispondono a BASE: la prova luci trova quello giusto.
- * COLOR e' la sequenza dell'app originale osservata sulle Auto Max (progetto openAdapt).
+ * Modi di accendere la luce. Le scarpe con firmware 2 rispondono a BASE; con il firmware 1.4.1 BASE viene
+ * confermato ma la luce resta spenta. COLOR e' la sequenza dell'app originale (progetto openAdapt).
+ * `slot`: il colore viene salvato nella scarpa (numero 4), quindi va riscritto il meno possibile.
  */
-enum class LightMethod {
-    BASE, STOP_BASE, COLOR;
+enum class LightMethod(val slot: Boolean) {
+    BASE(false), STOP_BASE(false), COLOR(true), COLOR_ID(true), COLOR_BASE(true);
 
     /** Messaggi da inviare: comando, azione, dati. Ognuno sta in una sola scrittura BLE. */
     fun frames(c: Rgb): List<Frame> {
-        val base = Frame(Op.SET_LED_BASE, Action.REQUEST, Pb.concat(
-            Pb.uint32(1, c.r.toLong()), Pb.uint32(2, c.g.toLong()), Pb.uint32(3, c.b.toLong()), Pb.int32(4, 0)))
         val stop = Frame(Op.ANIMATION_STOP, Action.REQUEST, ByteArray(0))
-        return when (this) {
-            BASE -> listOf(base)
-            STOP_BASE -> listOf(stop, base)
-            COLOR -> {
-                // colore 4, componenti a 16 bit; quelle a zero si omettono
-                val parts = listOf(c.r, c.g, c.b).mapIndexed { i, v -> if (v == 0) ByteArray(0) else Pb.uint32(i + 2, v * 256L) }
-                val set = Frame(Op.SET_COLOR, Action.REQUEST, Pb.concat(Pb.uint32(1, 4), *parts.toTypedArray()))
-                if (c.off) listOf(stop, set) else listOf(stop, set, Frame(Op.IDENTIFY, Action.EVENT, ByteArray(0)))
-            }
-        }
+        if (!slot) return if (this == BASE) show(c) else listOf(stop) + show(c)
+        // componenti a 16 bit; quelle a zero si omettono
+        val parts = listOf(c.r, c.g, c.b).mapIndexed { i, v -> if (v == 0) ByteArray(0) else Pb.uint32(i + 2, v * 256L) }
+        val set = Frame(Op.SET_COLOR, Action.REQUEST, Pb.concat(Pb.uint32(1, SLOT), *parts.toTypedArray()))
+        return if (c.off) listOf(stop, set) else listOf(stop, set) + show(c)
+    }
+
+    /** Mostra il colore senza salvarlo di nuovo. */
+    fun show(c: Rgb): List<Frame> = when (this) {
+        COLOR -> listOf(Frame(Op.IDENTIFY, Action.EVENT, ByteArray(0)))
+        COLOR_ID -> listOf(Frame(Op.IDENTIFY, Action.REQUEST, ByteArray(0)))
+        else -> listOf(Frame(Op.SET_LED_BASE, Action.REQUEST, Pb.concat(
+            Pb.uint32(1, c.r.toLong()), Pb.uint32(2, c.g.toLong()), Pb.uint32(3, c.b.toLong()), Pb.int32(4, if (slot) SLOT.toInt() else 0))))
+    }
+
+    companion object {
+        private const val SLOT = 4L
+        /** Ordine della prova luci, dopo il comando gia' in uso. */
+        val TEST_ORDER = listOf(COLOR, COLOR_ID, COLOR_BASE, STOP_BASE, BASE)
     }
 }
 
@@ -56,7 +64,7 @@ data class LightUi(val mode: LightMode, val color: Rgb, val speed: Int, val side
     }
 }
 
-enum class LightTestStep { READ, BUTTONS, WAIT, WATCH, ASK, WORKS, FAILS, NO_LED, LOST }
+enum class LightTestStep { READ, WAIT, WATCH, ASK, HOLD, ASK_HOLD, WORKS, FAILS, LOST }
 
 /** `attempt` parte da 1; 0 fuori dalle prove dei comandi. */
 data class LightTestUi(val step: LightTestStep, val side: Side, val attempt: Int = 0)
@@ -95,7 +103,7 @@ class LightTest(private val session: (Side) -> ShoeSession?, private val show: (
             show(LightTestUi(LightTestStep.WATCH, side, attempt))
             if (s.light(Rgb.OFF, method)) {
                 delay(2000)
-                if (s.light(TEST_COLOR, method, logged = true)) { delay(1500); return true }
+                if (s.light(TEST_COLOR, method, logged = true)) { s.logLightInfo(short = true); delay(1000); return true }
             }
             delay(1000)
         }
@@ -109,20 +117,21 @@ class LightTest(private val session: (Side) -> ShoeSession?, private val show: (
     }
 
     private suspend fun test(side: Side) {
-        // senza app: se nemmeno i pulsanti accendono la luce, il LED non funziona
-        while (true) when (ask(LightTestStep.BUTTONS, side)) {
-            LightAnswer.YES -> break
-            LightAnswer.NO -> if (ask(LightTestStep.NO_LED, side) == LightAnswer.YES) return else break
-            LightAnswer.REPEAT -> {}
-        }
-        LightMethod.entries.forEachIndexed { i, method ->
+        val inUse = session(side)?.lightMethod ?: LightMethod.BASE
+        (listOf(inUse) + LightMethod.TEST_ORDER).distinct().forEachIndexed { i, method ->
             while (true) {
                 if (!turnOn(side, method, i + 1)) {
                     if (ask(LightTestStep.LOST, side) == LightAnswer.YES) continue else return
                 }
                 when (ask(LightTestStep.ASK, side, i + 1)) {
                     LightAnswer.YES -> {
-                        session(side)?.lightMethod = method
+                        if (method.slot) {
+                            show(LightTestUi(LightTestStep.HOLD, side))
+                            delay(10_000)
+                            val stays = ask(LightTestStep.ASK_HOLD, side) == LightAnswer.YES
+                            session(side)?.lightHold = stays
+                        }
+                        session(side)?.let { it.lightMethod = method; it.light(Rgb.OFF, method) }
                         ask(LightTestStep.WORKS, side)
                         return
                     }
