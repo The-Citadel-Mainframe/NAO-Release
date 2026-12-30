@@ -2,14 +2,12 @@ package org.adaptopen.nike.ui
 
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import org.adaptopen.nike.core.*
 
 @Composable
@@ -42,40 +40,5 @@ fun LightsPanel(c: Controller, ui: UiState, sides: Set<Side>) = Panel(S.t("light
         }
     }
     Btn(S.t("light_off"), Modifier.fillMaxWidth()) { c.lightsOff(sides) }
-    if (mode != LightMode.FIXED && c.slowLights(sides)) T(S.t("light_slow"), size = 15, color = C.Text2)
     T(S.t("light_hint", ui.lowBattery), size = 15, color = C.Text2)
-    Btn(S.t("light_test"), Modifier.fillMaxWidth()) { c.startLightTest(sides) }
 }
-
-/** Prova luci: una domanda per volta. */
-@Composable
-fun LightTestScreen(c: Controller, t: LightTestUi) = Page {
-    Header(S.t("light_test_title")) { c.stopLightTest() }
-    T(S.t("lt_" + t.step.name.lowercase(), t.side.short), Modifier.padding(vertical = 16.dp), size = 28)
-    if (t.attempt > 0) T(S.t("lt_attempt", t.attempt, LightMethod.TEST_ORDER.size), color = C.Text2)
-    when (t.step) {
-        LightTestStep.READ, LightTestStep.WAIT, LightTestStep.WATCH, LightTestStep.HOLD -> {}
-        LightTestStep.ASK -> {
-            Answer(c, "yes", LightAnswer.YES)
-            Answer(c, "no", LightAnswer.NO)
-            Answer(c, "lt_repeat", LightAnswer.REPEAT)
-        }
-        LightTestStep.ASK_HOLD -> {
-            Answer(c, "yes", LightAnswer.YES)
-            Answer(c, "no", LightAnswer.NO)
-        }
-        LightTestStep.WORKS -> Answer(c, "g_continue", LightAnswer.YES)
-        LightTestStep.FAILS -> {
-            Btn(S.t("share_log"), Modifier.fillMaxWidth()) { c.shareLog() }
-            Answer(c, "g_continue", LightAnswer.YES)
-        }
-        LightTestStep.LOST -> {
-            Answer(c, "g_retry", LightAnswer.YES)
-            Answer(c, "g_close", LightAnswer.NO)
-        }
-    }
-}
-
-@Composable
-private fun Answer(c: Controller, key: String, a: LightAnswer) =
-    Btn(S.t(key), Modifier.fillMaxWidth(), selected = a == LightAnswer.YES) { c.lightAnswer(a) }

@@ -53,8 +53,7 @@ data class UiState(
     val vibration: Boolean = true,
     val revision: Int = 0,
     val guide: GuideUi? = null,
-    val light: LightUi? = null,
-    val lightTest: LightTestUi? = null
+    val light: LightUi? = null
 ) {
     fun shoe(s: Side) = shoes[s] ?: ShoeUi()
 }
@@ -78,7 +77,6 @@ class Controller(
     private var pendingUpdate: Release? = null
     private var saveJob: Job? = null
     private var lightJob: Job? = null
-    private var lightTestJob: Job? = null
     private val lightMutex = Mutex() // un solo effetto alla volta anche con tocchi ravvicinati
 
     private val _ui = MutableStateFlow(UiState())
@@ -429,7 +427,7 @@ class Controller(
             // scarpe scollegate: si aspetta la riconnessione per un minuto
             missing = if (on.isEmpty()) missing + hold else 0
             if (missing > 60_000) { scope.launch { endLight() }; return }
-            coroutineScope { on.forEach { s -> launch { s.lightStep(color, first = n == 0) } } }
+            coroutineScope { on.forEach { s -> launch { s.light(color, logged = n == 0) } } }
             sinceBattery += hold
             if (sinceBattery >= 60_000) { sinceBattery = 0; on.forEach { it.readBattery() } }
             delay(hold)
@@ -449,33 +447,6 @@ class Controller(
     /** Spegne le luci; con un effetto in corso lo ferma. */
     fun lightsOff(sides: Set<Side> = BOTH) {
         scope.launch { if (_ui.value.light != null) endLight() else ready(sides).forEach { (_, s) -> s.light(Rgb.OFF, logged = true) } }
-    }
-
-    /** Vero se una delle scarpe salva il colore in memoria: gli effetti sono piu' lenti. */
-    fun slowLights(sides: Set<Side>) = sides.any { sessions[it]?.lightMethod?.slot == true }
-
-    private val tester = LightTest({ sessions[it]?.takeIf { s -> s.state == LinkState.AUTHENTICATED } }) { t ->
-        _ui.update { it.copy(lightTest = t) }
-    }
-
-    /** Prova guidata: trova il comando che accende la luce di ogni scarpa. */
-    fun startLightTest(sides: Set<Side>) {
-        scope.launch {
-            if (lightTestJob?.isActive == true) return@launch // doppio tocco
-            val on = ready(sides).map { it.first }.toSet()
-            if (on.isEmpty()) return@launch
-            lightTestJob = scope.launch {
-                if (_ui.value.light != null) endLight()
-                tester.run(on)
-                _ui.update { it.copy(lightTest = null) }
-            }
-        }
-    }
-
-    fun lightAnswer(a: LightAnswer) { log(S.t("l_light_answer", a.name)); tester.answer(a) }
-
-    fun stopLightTest() {
-        scope.launch { lightTestJob?.cancelAndJoin(); _ui.update { it.copy(lightTest = null) } }
     }
 
     // ------------------------------------------------------------ aggiornamenti

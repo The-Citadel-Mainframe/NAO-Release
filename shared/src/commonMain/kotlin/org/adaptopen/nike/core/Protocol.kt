@@ -23,7 +23,7 @@ object Op {
     const val EXCHANGE_PUBLIC_KEY = 0x6F
     const val START_AUTHENTICATION = 0x70
     const val AUTHENTICATION_CHALLENGE = 0x71
-    const val SET_LED_BASE = 0x82        // payload: R,G,B,modo (vedi note)
+    const val SET_LED_BASE = 0x82        // payload: R,G,B,luminosita' 0-4
     const val GET_LED_BASE = 0x83
     const val GET_LED_INTENSITY = 0xD4
     const val GET_BLE_FW = 0xD5
